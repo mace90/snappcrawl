@@ -843,7 +843,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       if (p === 1) {
         const top = floatingTop(o.els, n.els, size);
         if (top) pages.bottom = Math.min(contentBottom(o.els, size), top);
-        pages.overlays = fixedOverlays(o.els, n.els).filter((r) => !top || r.y < top);
+        pages.overlays = fixedOverlays(o.els, n.els, size).filter((r) => !top || r.y < top);
       }
       let moved = shiftBetween(prev.els, n.els);
       if (moved == null && p === 1) {
@@ -987,8 +987,16 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     // what the screen says, for comparisons in words (what an agent reads instead of pixels)
     // a page's elements up to the cut of the tall picture (see scrollPages)
     const upTo = (p) => p.els.filter((e) => (!pages.limit || e.y + e.h / 2 + p.offset <= pages.limit) && (!pages.calm || e.y + e.h / 2 <= pages.calm || (pages.endsCalm && p === pages.at(-1) && e.y + e.h / 2 <= pages.calm + EDGE)));
-    const allEls = [o.els, ...pages.map(upTo)].flat();
-    const texts = [...new Set(allEls.filter((e) => !e.web && !/^(application|window|other)$/i.test(e.type)).map((e) => clip(String(e.label || e.value || '').replace(/\s+/g, ' ').trim(), 80)).filter(Boolean))].slice(0, 200);
+    // where each text is (points on the whole page, the first time it occurs): a text that changes
+    // by itself (a clock, live data) is recognised by its place when it is learned (src/learn.js)
+    const allEls = [...o.els.map((e) => [e, 0]), ...pages.flatMap((p) => upTo(p).map((e) => [e, p.offset]))];
+    const textAt = new Map();
+    for (const [e, dy] of allEls) {
+      if (e.web || /^(application|window|other)$/i.test(e.type)) continue;
+      const t = clip(String(e.label || e.value || '').replace(/\s+/g, ' ').trim(), 80);
+      if (t && !textAt.has(t) && textAt.size < 200) textAt.set(t, [e.x, e.y + dy, e.w, e.h].map(Math.round));
+    }
+    const texts = [...textAt.keys()];
     // the actions of the pages below, with their page and their place on the whole page
     if (pages.length && !consent) {
       const seen = new Set(actions.map(akey));
@@ -1003,7 +1011,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
         }
       }
     }
-    const s = { id, name: uniqueName(names, nameOf(o.els, size, via)), fp: o.fp, sig: o.sig, depth, path: pathRefs, parent, screenshot: file, elements: o.els.length, size, actions, blocked, texts };
+    const s = { id, name: uniqueName(names, nameOf(o.els, size, via)), fp: o.fp, sig: o.sig, depth, path: pathRefs, parent, screenshot: file, elements: o.els.length, size, actions, blocked, texts, textAt: [...textAt.values()] };
     if (left.length) s.left = left; // test mode: would change data, not tapped
     const focus = dialogOf(o.els, size);
     if (focus && !pages.length) s.focus = focus;

@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import pngjs from 'pngjs';
 import { buildReport } from './diff.js';
+import { learnVolatile } from './learn.js';
 import { summarize } from './summary.js';
 
 const { PNG } = pngjs;
 
 // The end of a check (CLI `snappcrawl check`, MCP `check`): the first run of an app becomes its
 // baseline, every later one is compared with it.
-export function checkResult({ atlas, pair = null, store, cfg }) {
+// learn: the run is of the same build as the baseline; what differs changed by itself and is
+// learned (src/learn.js) instead of reported. The result has `learned` and `unstable`.
+export function checkResult({ atlas, pair = null, store, cfg, learn = false }) {
   if (atlas.meta.status !== 'done') {
     const error = atlas.meta.error || 'the crawl did not finish';
     return { verdict: /^needs a person/.test(error) ? 'input' : 'error', app: atlas.meta.app, run: atlas.meta.id, error };
@@ -25,8 +28,26 @@ export function checkResult({ atlas, pair = null, store, cfg }) {
       next: [
         crashes ? `${crashes} screen${crashes === 1 ? '' : 's'} crashed the app already in this first run: look at them before trusting the baseline.` : 'The app was crawled without a crash.',
         'This first run is now the baseline. Change the app, then check again to compare every screen with it.',
+        ...(learn ? [] : ['Clocks, live data or animations in the app: check once more with the same build and learn (CLI --learn, MCP learn: true), so what changes by itself is left out from then on.']),
       ],
     };
+  }
+  if (learn && !pair) {
+    const { report, learned, unstable } = learnVolatile({ store, baseId: baseline, headId: atlas.meta.id, cfg });
+    const r = summarize(report, store);
+    const now = learned.screens.filter((s) => s.now);
+    const mostly = learned.screens.filter((s) => s.mostly);
+    r.learned = learned;
+    if (unstable.length) r.unstable = unstable;
+    r.next = [
+      now.length ? `Learned what changes by itself on ${now.length} screen${now.length === 1 ? '' : 's'} (${now.map((s) => s.name).join(', ')}): left out of every comparison with this baseline from now on.` : 'Nothing changed by itself: the two runs of the same build look the same.',
+      ...(mostly.length ? [`Mostly changing by itself, so their pixels say little (their texts and buttons are still compared): ${mostly.map((s) => `${s.name} (${s.pixels})`).join(', ')}.`] : []),
+      ...(unstable.length ? [`${unstable.length} screen${unstable.length === 1 ? ' was' : 's were'} reached by only one of the two runs of the same build (${unstable.map((s) => s.name).join(', ')}): the crawl takes another way now and then there. Not learned; a higher limit, or --prefer for the way to it, makes it steady.`] : []),
+      'Learned for the baseline only: a new baseline starts without it. Learning again with one more run adds to it.',
+      // what the comparison says first (a crash on launch, only the start screen, not reached) stays
+      ...r.next.filter((n) => /^The app crashed|^Only the start screen|not reached by one of the runs/.test(n)),
+    ];
+    return r;
   }
   const report = pair?.report || buildReport({ store, baseId: baseline, headId: atlas.meta.id, cfg });
   return summarize(report, store);

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Learning what changes by itself
+- `snappcrawl check --learn` (MCP `check` with `learn: true`): a second run of the same build is compared with the baseline, and what differs is learned as changing by itself, per baseline screen: the changed pixels, the places of changed texts, and buttons renamed, moved or gone. Later comparisons with that baseline leave it out; a real change next to it is still found. Without a baseline it crawls twice. `snappcrawl learn [run]` learns from a run you have, `learn show` lists it, `learn forget` drops it. Stored in `runs/<baseline>/volatile.json`; learning again adds to it.
+- The result lists what was learned (`learned`), screens that change mostly by themselves, and screens only one of the two runs reached (`unstable`). The web UI draws learned areas dashed.
+- Screens store where each text is (`textAt`), so a changing text is recognised by its place.
+- Found with five apps run twice on golden copies: time-of-day texts in Solace, the poster gradients in Contacts, the "now" line in Calendar.
+- Long screens: an element that stays put while scrolling and covers more than a quarter of the screen (the contact card behind the rows in iOS 26 Contacts) is no longer painted over in the lower pages like a section index. Before, the tall picture of a contact showed only colour bands below the first page, different in every run.
+
 ### Honest results
 - Crash while the app starts: noted as a crash on launch with what was tapped before and the crash report (`meta.launchCrashes`, log `app.crash on launch … · EXC_BAD_ACCESS SIGSEGV in SwiftData · …ips`), and the app is started again; after three failed starts in a row the run stops. A check with one is `broken`, the JSON has `launchCrashes`. Crashes after a tap get their crash report too. Found with Solace, which the run gave up on with "did not come to the front".
 - *Not reached* instead of new or broken: screens the new run did not get to because it ended early, and screens beyond what the baseline tapped before it stopped. A screen is new only when the baseline tapped the same button and got elsewhere. `counts.notReached` in the JSON, a line in the terminal report.

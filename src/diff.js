@@ -4,6 +4,7 @@ import pixelmatch from 'pixelmatch';
 import pngjs from 'pngjs';
 import { actionHints } from './pairing.js';
 import { similarity } from './signature.js';
+import { calmHints, calmTexts, textKey } from './volatile.js';
 
 const { PNG } = pngjs;
 const CELL = 16;
@@ -11,7 +12,7 @@ const CELL = 16;
 const readPng = (file) => PNG.sync.read(fs.readFileSync(file));
 
 // Group changed pixels into rectangles: mark 16px cells, then merge touching cells.
-function boxesFrom(diff, w, h) {
+function boxesFrom(diff, w, h, max = 12) {
   const cols = Math.ceil(w / CELL);
   const rows = Math.ceil(h / CELL);
   const grid = new Uint8Array(cols * rows);
@@ -47,7 +48,7 @@ function boxesFrom(diff, w, h) {
     }
     boxes.push([x0 * CELL, y0 * CELL, Math.min(w, (x1 + 1) * CELL) - x0 * CELL, Math.min(h, (y1 + 1) * CELL) - y0 * CELL]);
   }
-  return boxes.sort((a, b) => b[2] * b[3] - a[2] * a[3]).slice(0, 12);
+  return boxes.sort((a, b) => b[2] * b[3] - a[2] * a[3]).slice(0, max);
 }
 
 // statusBarRatio: status bar height / screen height (both in points). The mask is applied in
@@ -57,9 +58,10 @@ function boxesFrom(diff, w, h) {
 // width in points, for the scale (3 if unknown); screenHeight: one screen's height in points.
 // ignoreHomeIndicator: the bar at the bottom of Face ID iPhones, which iOS tints after what was
 // on screen before (bottom 2.5 %, middle half of the width), system UI like the status bar.
+// maxBoxes: how many rectangles of changed pixels at most (the largest).
 // focus: a dialog over another screen ([{ x, y, w, h }] in points, its texts and buttons): only
 // those are compared; what is behind (the screen it was opened on, as it happened to be) is not.
-export function comparePng(fileA, fileB, outFile, { threshold = 0.05, ignoreStatusBar = true, statusBarRatio, minChangedRatio = 0, ignore = [], points, screenHeight, ignoreHomeIndicator = true, focus = null } = {}) {
+export function comparePng(fileA, fileB, outFile, { threshold = 0.05, ignoreStatusBar = true, statusBarRatio, minChangedRatio = 0, ignore = [], points, screenHeight, ignoreHomeIndicator = true, focus = null, maxBoxes = 12 } = {}) {
   let a = readPng(fileA);
   let b = readPng(fileB);
   if (a.width !== b.width) {
@@ -123,7 +125,7 @@ export function comparePng(fileA, fileB, outFile, { threshold = 0.05, ignoreStat
   const changed = pixelmatch(a.data, bData, out.data, w, h, { threshold, includeAA: false, alpha: 0.15, diffColor: [255, 0, 0], aaColor: [255, 255, 0] });
   const ratio = changed / (w * h);
   if (ratio >= minChangedRatio) fs.writeFileSync(outFile, PNG.sync.write(out));
-  return { ratio, boxes: changed ? boxesFrom(out.data, w, h) : [], width: w, height: h, ...(longer ? { heightChanged: true } : {}) };
+  return { ratio, boxes: changed ? boxesFrom(out.data, w, h, maxBoxes) : [], width: w, height: h, ...(longer ? { heightChanged: true } : {}) };
 }
 
 // Screens are matched across runs by the baseline screen a run that followed the baseline
@@ -138,7 +140,8 @@ function statusBarRatio(pairs) {
 
 const pathKey = (s) => s.path.map((r) => `${r.type}:${r.id || r.label}`).join(' > ');
 
-export function buildReport({ store, baseId, headId, cfg }) {
+// allBoxes: every rectangle of changed pixels, not only the 12 largest (for learning, src/learn.js).
+export function buildReport({ store, baseId, headId, cfg, allBoxes = false }) {
   const base = store.readRun(baseId);
   const head = store.readRun(headId);
   const outDir = store.diffDir(baseId, headId);
@@ -162,6 +165,8 @@ export function buildReport({ store, baseId, headId, cfg }) {
   // `snappcrawl ignore`, for the app of either run, by screen name
   const rules = [...(cfg.diff?.ignore || []), ...new Set([base.meta.app, head.meta.app])].flatMap((x) => (typeof x === 'string' ? store.ignoreFor?.(x) || [] : [x]));
   const ignoreOf = (h, b) => rules.filter((r) => r.screen === h.name || r.screen === b.name).map((r) => r.area || null);
+  // what changes by itself on the screens of this baseline, learned from two runs (src/learn.js)
+  const learned = store.readVolatile?.(baseId)?.screens || {};
   const screens = [];
   const idMap = new Map(); // head screen id -> report id
   const baseIdMap = new Map(); // base screen id -> report id
@@ -195,6 +200,7 @@ export function buildReport({ store, baseId, headId, cfg }) {
     if (b) used.add(b.id);
 
     const entry = { id: h.id, name: h.name, depth: h.depth, path: h.path.map((r) => r.label || r.type), elements: h.elements, baseImg: img(baseId, b), headImg: img(headId, h), diffImg: null, ratio: null, boxes: [], size: null, pt: h.size?.w ? [h.size.w, h.size.h] : null, baseName: b?.name || null };
+    if (b) entry.baseScreen = b.id;
     if (h.oneTime || b?.oneTime) entry.oneTime = true;
     if (h.crash) {
       Object.assign(entry, { status: 'bad', reason: 'crash', name: b ? b.name : 'Crash' });
@@ -211,8 +217,10 @@ export function buildReport({ store, baseId, headId, cfg }) {
     } else {
       const file = `${h.id}.png`;
       const areas = ignoreOf(h, b);
-      const r = comparePng(path.join(store.runDir(baseId), b.screenshot), path.join(store.runDir(headId), h.screenshot), path.join(outDir, file), { ...cfg.diff, statusBarRatio: statusBarRatio([[base, b], [head, h]]), ignore: areas, points: h.size?.w || b.size?.w, screenHeight: h.size?.h || b.size?.h, focus: (h.focus && b.focus) || null });
+      const calm = learned[b.id]?.areas || [];
+      const r = comparePng(path.join(store.runDir(baseId), b.screenshot), path.join(store.runDir(headId), h.screenshot), path.join(outDir, file), { ...cfg.diff, statusBarRatio: statusBarRatio([[base, b], [head, h]]), ignore: [...areas, ...calm], points: h.size?.w || b.size?.w, screenHeight: h.size?.h || b.size?.h, focus: (h.focus && b.focus) || null, maxBoxes: allBoxes ? Infinity : 12 });
       if (areas.length) entry.ignored = areas;
+      if (calm.length) entry.learned = calm;
       if (h.focus && b.focus) entry.focus = h.focus;
       const changed = r.ratio >= cfg.diff.minChangedRatio;
       Object.assign(entry, { status: changed ? 'changed' : 'same', ratio: r.ratio, boxes: changed ? r.boxes : [], size: [r.width, r.height], diffImg: changed ? `diffs/${baseId}__${headId}/${file}` : null, sizeMismatch: !!r.sizeMismatch });
@@ -240,9 +248,9 @@ export function buildReport({ store, baseId, headId, cfg }) {
   // renamed or moved button: does it still lead to the screen its old self led to?
   const target = (run, from, label) => run.edges.find((e) => e.from === from && e.action?.label === label)?.to;
   for (const [h, b, entry] of pairsOf) {
-    const words = textChanges(h.texts, b.texts);
+    const words = calmTexts(textChanges(h.texts, b.texts), learned[b.id], h, b);
     if (words) entry.texts = words;
-    const hints = actionHints(h.actions, h.size, b.actions, b.size);
+    const hints = calmHints(actionHints(h.actions, h.size, b.actions, b.size), learned[b.id]);
     if (!hints) continue;
     const leads = (newLabel, oldLabel) => {
       const ht = target(head, h.id, newLabel);
@@ -297,7 +305,7 @@ export function buildReport({ store, baseId, headId, cfg }) {
 // stored give nothing). Numbers count as the same text, so a clock or a counter is no change.
 export function textChanges(now, before) {
   if (!Array.isArray(now) || !Array.isArray(before)) return null;
-  const key = (t) => t.replace(/\d+([.,:]\d+)*/g, '#');
+  const key = textKey;
   const had = new Set(before.map(key));
   const has = new Set(now.map(key));
   const added = now.filter((t) => !had.has(key(t)));
