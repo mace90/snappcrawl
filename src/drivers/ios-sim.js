@@ -40,7 +40,8 @@ export const isGolden = (s) => !!s && String(s.name).startsWith(GOLDEN);
 // Every simulator known to Xcode, newest runtime first. The copies of running crawls are left
 // out (all: with them).
 export async function listSimulators({ all = false } = {}) {
-  const json = JSON.parse(await sh('xcrun', ['simctl', 'list', 'devices', 'available', '-j']));
+  // a CI machine right after a build can take over a minute to answer
+  const json = JSON.parse(await sh('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], { timeout: 240_000 }));
   const out = [];
   for (const [runtime, devices] of Object.entries(json.devices || {})) {
     const rt = runtime.split('.').pop().replace(/^(\w+)-(\d+)-(\d+)$/, '$1 $2.$3').replace(/-/g, ' ');
@@ -257,6 +258,20 @@ export class IosSimulator {
     await sh('xcrun', ['simctl', 'install', this.udid, appPath]);
   }
 
+  // The accessibility tree. A busy simulator (a CI machine, a copy just booted) sometimes does not
+  // answer within idb's 10 s ("did not answer … retry the read"): read again, up to three times,
+  // instead of ending the run.
+  async describe() {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.fast('describe', (c) => c.describeAll(), async () => parseJsonish(await sh('idb', ['ui', 'describe-all', '--udid', this.udid, '--json'])));
+      } catch (e) {
+        if (attempt >= 3 || !/did not answer|timed? ?out|retry the read/i.test(e.message)) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
+    }
+  }
+
   // Bring the running app back to the front without restarting it.
   async activate() {
     await sh('xcrun', ['simctl', 'launch', this.udid, this.bundleId]);
@@ -268,7 +283,7 @@ export class IosSimulator {
   }
 
   async elements() {
-    const raw = await this.fast('describe', (c) => c.describeAll(), async () => parseJsonish(await sh('idb', ['ui', 'describe-all', '--udid', this.udid, '--json'])));
+    const raw = await this.describe();
     const els = (Array.isArray(raw) ? raw : [raw]).map(normalize).filter(Boolean);
     // iOS 26 (SwiftUI TabView): the tab bar is listed as one empty group, its tabs are missing.
     // The automation tree (what XCTest sees) has them: read it for the bar only.
