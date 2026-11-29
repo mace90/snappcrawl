@@ -692,7 +692,7 @@ function renderCompare() {
 function shot(cap, img, s, marks, draw = false) {
   const ar = s.size ? s.size[0] / s.size[1] : 0.4613;
   const k = s.size && s.pt ? s.size[0] / s.pt[0] : 3; // pixels per point
-  const ign = s.size ? (s.ignored || []).map((a) => (a ? `<rect x="${a.x * k}" y="${a.y * k}" width="${a.w * k}" height="${a.h * k}" fill="rgba(139,148,158,.35)" stroke="#8b949e" stroke-width="${s.size[0] / 250}"/>` : '')).join('') : '';
+  const ign = s.size ? (s.ignored || []).map((a) => (a ? `<rect x="${a.x * k}" y="${a.y * k}" width="${a.w * k}" height="${a.h * k}" fill="rgba(139,148,158,.35)" stroke="#8b949e" stroke-width="${s.size[0] / 250}"/>` : '')).join('') + (s.learned || []).map((a) => `<rect x="${a.x * k}" y="${a.y * k}" width="${a.w * k}" height="${a.h * k}" fill="rgba(139,148,158,.18)" stroke="#8b949e" stroke-width="${s.size[0] / 300}" stroke-dasharray="${s.size[0] / 80} ${s.size[0] / 120}"/>`).join('') : '';
   const box = (marks || ign) && s.size ? `<svg viewBox="0 0 ${s.size[0]} ${s.size[1]}" preserveAspectRatio="none">${ign}${marks ? s.boxes.map((b) => `<rect x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}" fill="rgba(248,81,73,.08)" stroke="#f85149" stroke-width="${s.size[0] / 200}" stroke-dasharray="${s.size[0] / 60} ${s.size[0] / 90}"/>`).join('') : ''}</svg>` : '';
   return `<figure class="shot"><figcaption>${cap}</figcaption><div class="frame${draw ? ' draw' : ''}" style="--ar:${ar}">${img ? `<img alt="${esc(cap)}" src="${file(img)}" loading="lazy">` : `<div class="noimg">${s.reason === 'crash' ? 'app crashed<br>before render' : 'no screenshot'}</div>`}${box}</div></figure>`;
 }
@@ -717,6 +717,7 @@ function renderInspector() {
   const mine = (C.rules || []).map((r, i) => ({ ...r, i })).filter((r) => r.screen === s.name || r.screen === s.baseName);
   const canIgnore = s.headImg && s.baseImg && s.pt;
   const ignSec = canIgnore || mine.length ? `<div class="sec"><h4>ignored in the pixel comparison</h4>${mine.map((r) => `<div class="ign"><span>${r.area ? `${r.area.x},${r.area.y} · ${r.area.w}×${r.area.h} pt` : 'the whole screen'}</span><button class="btn sm" data-ign-rm="${r.i}">Remove</button></div>`).join('')}
+    ${s.learned?.length ? `<p class="hint" style="margin:0 0 8px">${s.learned.length} area${s.learned.length === 1 ? '' : 's'} learned as changing by itself (dashed) · snappcrawl learn show</p>` : ''}
     ${C.draw ? '<p class="hint" style="margin:0 0 8px;color:var(--fg)">Drag over the head picture to mark the area. Esc cancels.</p>' : ''}
     ${canIgnore ? `<div class="acts"><button class="btn sm${C.draw ? ' on' : ''}" data-ign="area">${C.draw ? 'Cancel' : 'Ignore an area'}</button>${mine.some((r) => !r.area) ? '' : '<button class="btn sm" data-ign="all">Ignore the screen</button>'}</div>` : ''}</div>` : '';
   const note = R.notes[s.id];

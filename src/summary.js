@@ -38,6 +38,7 @@ export function summarize(report, store) {
       ...(words ? { texts: words } : {}),
       ...(hintLines(s).length ? { buttons: hintLines(s) } : {}),
       ...(s.ignored?.length ? { ignoredAreas: s.ignored.length } : {}),
+      ...(s.learned?.length ? { learnedAreas: s.learned.length } : {}),
       images: { base: file(s.baseImg), head: file(s.headImg), diff: file(s.diffImg) },
     };
   });
@@ -77,7 +78,7 @@ function nextStepsOf(verdict, screens, report, pair) {
     out.push('Look at each open change (texts, buttons, the head and diff images). Intended: approve it. A bug: fix it, then check again.');
     out.push(`snappcrawl review <id|all> approve ${pair}  ·  snappcrawl review <id> reject ${pair}`);
   }
-  out.push('An area that changes on every run (animation, live data): snappcrawl ignore "<screen>" --area x,y,w,h');
+  out.push('Changes on every run without a change of the app (a clock, live data, an animation): check the build of the baseline once more with --learn (MCP learn: true), then they are left out. One area by hand: snappcrawl ignore "<screen>" --area x,y,w,h');
   out.push(`When the new state is the reference: snappcrawl baseline ${report.head.id}`);
   return out;
 }

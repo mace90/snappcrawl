@@ -62,7 +62,10 @@ const WIRE = { profile2: 'profile', news: 'home', splash: 'splash', login: 'logi
 //   prefs: true                settings has two choices, "Einheit" (value "Kilogramm") and "Farbe, Blau"
 //                              (the value in the label), lists that keep the tapped row,
 //                              and a switch "Töne" (a CheckBox, value 1 or 0)
+//   clock: n                   home shows a time of day (1, 2, 3 …: another time and phase, like
+//                              another run later in the day) as a text and in a colour band behind it
 //   feed: true                 home has a news cell and an ad cell whose texts change on every read
+const CLOCKS = [null, ['19:57', 'GOLDEN', [240, 180, 60]], ['20:01', 'WIND-DOWN', [90, 60, 160]], ['23:40', 'NIGHT', [20, 20, 60]], ['07:15', 'MORNING', [250, 230, 200]]];
 const HEADLINES = ['Dow erases losses to end positive', 'DAX klettert auf Rekordhoch', 'Ölpreis fällt den dritten Tag'];
 const SPONSORS = ['Fisher Investments', 'günstig-heizen.de', 'Depot24'];
 const ADS = ['Jetzt Depot eröffnen', 'Nur heute: 0 € Ordergebühr', 'Krypto ab 1 €'];
@@ -70,8 +73,8 @@ const sheetEls = () => [text('Neu: Watchlists', 300), text('Behalte deine Kurse 
 const consentEls = () => [text('Ihre Privatsphäre ist uns wichtig', 200), text('Wir verwenden Cookies, wenn Sie auf Alle akzeptieren tippen.', 260), btn('Alle akzeptieren', 600), btn('Alle ablehnen', 660), { ...btn('Datenschutzerklärung', 720, 'Link'), web: true }];
 
 export class FakeApp {
-  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [], launchFails = [], late = 0 } = {}) {
-    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch, launchFails, late });
+  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [], launchFails = [], late = 0, clock = 0 } = {}) {
+    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch, launchFails, late, clock });
     this.launches = 0;
     this.crashedAt = 0; // crashOnLaunch: when the last start crashed
     this.entries = 0; // writer: entries created by a tap on "Neuer Eintrag" or "plus"
@@ -221,6 +224,7 @@ export class FakeApp {
     if (this.writer && this.screen === 'home') els.push(btn('Neuer Eintrag', 540), { ...btn('plus', 20), x: 340, w: 44, h: 44 });
     if (this.external && this.screen === 'home') els.push(btn('Website', 480));
     if (this.extra && this.screen === 'home') els.push(btn('Aktuell', 250));
+    if (this.clock && this.screen === 'home') els.push({ ...text(`SO · ${CLOCKS[this.clock][0]} · ${CLOCKS[this.clock][1]}`, 770), w: 300 });
     if (this.feed && this.screen === 'home') {
       const n = this.feedReads++;
       els.push({ ...btn('', 540, 'Cell'), h: 60 }, text(HEADLINES[n % 3], 555), text(`vor ${n % 50 + 1} Std.`, 575));
@@ -365,6 +369,13 @@ export class FakeApp {
     if (this.screen === 'long' && !this.overlay) return void fs.writeFileSync(file, this.longPicture());
     const key = WIRE[this.screen] || 'splash';
     const spec = WIREFRAMES[key];
-    fs.writeFileSync(file, renderWireframe(spec('#3b6ef5')));
+    const png = renderWireframe(spec('#3b6ef5'));
+    if (!(this.clock && this.screen === 'home')) return void fs.writeFileSync(file, png);
+    // the clock: a band in the colour of its phase, where its text is
+    const { PNG } = pngjs;
+    const p = PNG.sync.read(png);
+    const k = p.width / W;
+    for (let y = Math.round(770 * k); y < Math.round(800 * k); y++) for (let x = Math.round(20 * k); x < Math.round(320 * k); x++) p.data.set([...CLOCKS[this.clock][2], 255], (y * p.width + x) * 4);
+    fs.writeFileSync(file, PNG.sync.write(p));
   }
 }

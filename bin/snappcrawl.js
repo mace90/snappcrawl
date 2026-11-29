@@ -22,6 +22,7 @@ import { startServer } from '../src/server.js';
 import { startMcp } from '../src/mcp.js';
 import { EXIT, summarize, summaryMarkdown } from '../src/summary.js';
 import { baselineLimits, checkResult } from '../src/check.js';
+import { learnVolatile, learnedOf } from '../src/learn.js';
 import { initAgents } from '../src/agents.js';
 import { buildApp, buildRef, installApp } from '../src/build.js';
 import { junitXml } from '../src/junit.js';
@@ -59,6 +60,8 @@ ${t.bold('Devices')}
 ${t.bold('Crawl and compare')}
   check                       crawl and compare with the baseline in one go (first run: becomes it)
                               exit 0 passed · 1 broken · 2 changes to review · 3 needs a person · 4 setup
+  check --learn               the same build once more: what changes by itself (a clock, live data,
+                              an animation) is learned and left out from then on · no baseline yet: two runs
   crawl                       explore the app and capture every screen (options below)
   runs                        list runs
   runs rm <run>               delete a run and its comparisons
@@ -72,6 +75,8 @@ ${t.bold('Crawl and compare')}
   ignore <screen>             leave a screen out of the pixel comparison of its app
                               --area x,y,w,h (points): only that area, e.g. an animation
   ignore rm <n>               remove a rule · ignore alone lists them (--bundle: another app)
+  learn [run]                 learn from a run of the same build as the baseline (default: the newest after it)
+  learn show | forget         what is learned for the baseline · forget it
 
 ${t.bold('More')}
   ui                          open the web UI · --port <n> --no-open
@@ -187,6 +192,7 @@ const { values: opt, positionals: pos } = parseArgs({
     junit: { type: 'string' },
     name: { type: 'string' },
     explore: { type: 'boolean' },
+    learn: { type: 'boolean' },
   },
 });
 
@@ -222,18 +228,28 @@ let checking = false;
 
 // The end of `snappcrawl check`: the first run of an app becomes its baseline, every later one
 // is compared with it. Exit code 0 passed, 1 broken or rejected, 2 changes to review.
-function finishCheck(atlas, pair) {
-  const r = checkResult({ atlas, pair, store, cfg });
+// --learn: the run is of the same build as the baseline, what differs is learned (src/learn.js);
+// without a baseline the first run becomes it and a second one is crawled to learn from.
+let learnAgain = false;
+async function finishCheck(atlas, pair) {
+  if (opt.learn && pair) throw expected('--learn compares one build with itself · leave out --then');
+  const r = checkResult({ atlas, pair, store, cfg, learn: !!opt.learn });
   if (r.verdict === 'baseline') {
     process.exitCode = r.crashes ? 1 : 0;
+    if (opt.learn && !learnAgain) {
+      learnAgain = true;
+      say(`\n  ${t.ok(`baseline saved · ${r.screens} screens`)} · ${r.run}\n  ${t.gray('the same build once more, to learn what changes by itself')}\n`);
+      return commands.crawl();
+    }
     if (opt.json) return emit(r);
-    say(`\n  ${t.ok(`baseline saved · ${r.screens} screens`)}${r.crashes ? t.red(` · ${r.crashes} crash${r.crashes === 1 ? '' : 'es'}`) : ''} · ${r.run}\n  ${t.gray('change the app, then run snappcrawl check again')}\n`);
+    say(`\n  ${t.ok(`baseline saved · ${r.screens} screens`)}${r.crashes ? t.red(` · ${r.crashes} crash${r.crashes === 1 ? '' : 'es'}`) : ''} · ${r.run}\n  ${t.gray('change the app, then run snappcrawl check again · clocks or live data in it: snappcrawl check --learn first')}\n`);
     return;
   }
   process.exitCode = EXIT[r.verdict];
   writeCiFiles(r, pair?.report || store.readReport(r.base.run, r.head.run));
   if (opt.json) return emit(r);
   printReport(pair?.report || store.readReport(r.base.run, r.head.run));
+  if (r.learned) printLearned(r.learned, r.unstable);
   say(`  ${{ passed: t.green, changes: t.yellow, broken: t.red, failed: t.red }[r.verdict](r.verdict)}`);
   for (const n of r.next) say(`  ${t.gray('·')} ${n}`);
   say();
@@ -270,6 +286,15 @@ function printReport(r) {
   const ign = r.screens.filter((x) => x.ignored?.length);
   if (ign.length) say(`\n  ${t.gray(`left out of the pixel comparison: ${ign.map((x) => `${x.name} (${x.ignored.some((a) => !a) ? 'all' : `${x.ignored.length} area${x.ignored.length === 1 ? '' : 's'}`})`).join(', ')} · snappcrawl ignore`)}`);
   say(`\n  ${t.gray('review:')} snappcrawl  ${t.gray('(web UI) · or')} snappcrawl review\n`);
+}
+
+// What is learned for a baseline (src/learn.js), as a table.
+function printLearned(l, unstable = []) {
+  t.title('learned', `what changes by itself · baseline ${l.baseline} · from ${l.from.length} run${l.from.length === 1 ? '' : 's'}`);
+  if (l.screens.length) t.table(l.screens.map((s) => [s.id, s.name, `${s.areas} area${s.areas === 1 ? '' : 's'}`, s.mostly ? t.yellow(s.pixels) : s.pixels, s.texts ? `${s.texts} text${s.texts === 1 ? '' : 's'}` : '', s.buttons ? `${s.buttons} button${s.buttons === 1 ? '' : 's'}` : '', s.now ? t.gray('new') : '']), { head: ['id', 'screen', 'pixels', 'share', 'texts', 'buttons', ''] });
+  else say(t.gray('  nothing · the two runs looked the same'));
+  for (const u of unstable || []) say(`  ${t.yellow('unstable')} ${u.name} · ${u.status}${u.reason ? ` · ${u.reason}` : ''} ${t.gray('· reached by one run only, not learned')}`);
+  say();
 }
 
 // Explicit runs work in any direction; otherwise the same default as the UI (store.defaultPair).
@@ -665,6 +690,34 @@ const commands = {
     if (rules.length) t.table(rules.map((r, i) => [String(i + 1), r.screen, r.area ? `${r.area.x},${r.area.y} · ${r.area.w}×${r.area.h} pt` : 'the whole screen']), { head: ['n', 'screen', 'area'] });
     else say(t.gray('  none · snappcrawl ignore "<screen>" [--area x,y,w,h]'));
     say();
+  },
+
+  // learn [run] · learn show · learn forget (see src/learn.js)
+  async learn() {
+    const app = opt.bundle || cfg.app.bundleId || (pos[1] && !['show', 'forget'].includes(pos[1]) ? store.listRuns().find((r) => r.id === pos[1])?.app : '');
+    if (!app) throw expected('which app? · --bundle, or app.bundleId in the config');
+    const baseline = store.baselineFor(app);
+    if (!baseline) throw expected(`${app} has no baseline yet · snappcrawl check --learn makes one and learns from a second run`);
+    const base = store.readRun(baseline);
+    if (pos[1] === 'forget') {
+      store.writeVolatile(baseline, null);
+      return say('  ' + t.ok(`forgotten · comparisons with ${baseline} count every difference again`));
+    }
+    if (pos[1] === 'show') {
+      const l = learnedOf(store.readVolatile(baseline), base);
+      if (opt.json) return emit(l || { baseline, from: [], screens: [] });
+      return l ? printLearned(l) : say(t.gray(`  nothing learned for ${baseline} · snappcrawl check --learn`));
+    }
+    const head = pos[1] || store.listRuns().find((r) => r.app === app && r.status === 'done' && r.id !== baseline && String(r.created) > String(base.meta.created))?.id;
+    if (!head) throw expected(`no run of ${app} after the baseline · snappcrawl check --learn crawls one`);
+    let out;
+    try {
+      out = learnVolatile({ store, baseId: baseline, headId: head, cfg });
+    } catch (e) {
+      throw expected(e.message);
+    }
+    if (opt.json) return emit({ ...out.learned, unstable: out.unstable, summary: summarize(out.report, store) });
+    printLearned(out.learned, out.unstable);
   },
 
   async report() {

@@ -159,6 +159,22 @@ export class Store {
     return this.writeIgnore(app, rules);
   }
 
+  // What changes by itself on the screens of a baseline, learned from two runs (src/volatile.js).
+  readVolatile(runId) {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(this.runDir(runId), 'volatile.json'), 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  writeVolatile(runId, v) {
+    const file = path.join(this.runDir(runId), 'volatile.json');
+    if (v) fs.writeFileSync(file, JSON.stringify(v, null, 2) + '\n');
+    else fs.rmSync(file, { force: true });
+    return v;
+  }
+
   // Default comparison: the app of the newest finished run, its baseline as base, and the newest
   // run of that app created after the baseline as head. Never picks an older run on its own.
   // A newest run crawled against another app (crawl --then, --against) is compared with that baseline.

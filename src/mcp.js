@@ -31,7 +31,7 @@ Use it whenever you changed an iOS app's UI, navigation, texts, layout or anythi
 3. Without baseRef, the first check of an app saves the baseline: make it from the code before your change.
 4. Read the verdict: passed, changes (review them), broken (crash or unreachable screen: almost always a bug you made). For each changed screen read texts and buttons; look at it with screen (head and diff images) when the words are not enough.
 5. Fix bugs and check again. Changes you intended: review approve. When the new state should be the reference: set_baseline.
-Never approve a crash or an unreachable screen you cannot explain. An area that changes on every run (animation, live data) can be ignored with ignore.`;
+Never approve a crash or an unreachable screen you cannot explain. An area that changes on every run (animation, live data) can be ignored with ignore; better: check with learn: true on the same build as the baseline, which learns all of them at once.`;
 
 const str = (description) => ({ type: 'string', description });
 const num = (description) => ({ type: 'number', description });
@@ -82,6 +82,7 @@ export const TOOLS = [
         intro: { type: 'string', enum: ['keep', 'skip', 'fresh'], description: 'screens shown only on the first start' },
         scroll: { type: 'boolean', description: 'scroll long screens page by page: tap what is below the fold, compare the whole page (slower; default: as in the baseline)' },
         explore: { type: 'boolean', description: 'also tap what creates, sends or deletes (New, Add, +, Send, Delete) for a full map; default: as in the baseline, else a test that changes no data' },
+        learn: { type: 'boolean', description: 'the app is the same build as the baseline: what differs changed by itself (a clock, live data, an animation) and is learned, so later checks leave it out. No baseline yet: two runs, the first becomes the baseline. The result lists what was learned and screens reached by one run only (unstable)' },
         wait: num('seconds to wait for the result before answering with the progress (default 45)'),
       },
     },
@@ -179,6 +180,7 @@ export function startMcp({ cfg, store, version = '', input = process.stdin, outp
     if (a.bundleId) run.app.bundleId = a.bundleId;
     const building = a.build || a.baseRef;
     if (building && a.then) throw new Error('build crawls one app · with two builds side by side install both, then use then');
+    if (a.learn && a.then) throw new Error('learn compares one build with itself · leave out then');
     if (!run.app.bundleId && !building) throw new Error('which app? · pass bundleId (list_apps shows them) or set app.bundleId in snappcrawl.config.json');
     // like the baseline, so its screens are all within reach; else a quick first map
     const lim = baselineLimits(store, a.then ? run.app.bundleId : run.crawl.against || run.app.bundleId) || {};
@@ -245,7 +247,12 @@ export function startMcp({ cfg, store, version = '', input = process.stdin, outp
           pair = await crawlPair({ driverFor: (b) => (b === run.app.bundleId ? driver : driverFactory({ platform, udid, bundleId: b, wdaUrl: wdaUrl() })), cfg: run, store, io, base: run.app.bundleId, head: a.then, label: a.label || 'agent' });
           atlas = pair.head || pair.base;
         } else atlas = await crawl({ driver, cfg: run, store, io, label: a.label || 'agent' });
-        job.result = checkResult({ atlas, pair, store, cfg: run });
+        job.result = checkResult({ atlas, pair, store, cfg: run, learn: !!a.learn });
+        if (a.learn && job.result.verdict === 'baseline') {
+          io.log('INFO', 'baseline saved · the same build once more, to learn what changes by itself');
+          atlas = await crawl({ driver, cfg: run, store, io, label: a.label || 'agent' }); // the same driver: a golden copy gets the build installed before again
+          job.result = checkResult({ atlas, store, cfg: run, learn: true });
+        }
       } catch (e) {
         job.result = { verdict: 'error', app: run.app.bundleId, error: e.message };
       } finally {

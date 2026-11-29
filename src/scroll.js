@@ -40,11 +40,14 @@ export function floatingTop(before, after, size) {
 
 // Elements that stay put while the content scrolls, other than bars (the A–Z section index of a
 // list, a floating button): their frames, to keep them out of the lower pages of the tall picture.
-export function fixedOverlays(before, after) {
+// Not what covers a large part of the screen (more than a quarter): that is a container behind the
+// content (the contact card of iOS 26 Contacts), and painting it over would wipe out the rows.
+export function fixedOverlays(before, after, size = null) {
   const at = new Map(contentOf(after).map((e) => [key(e), e]));
+  const big = (e) => size?.w && size?.h && e.w * e.h > size.w * size.h * 0.25;
   return contentOf(before).filter((e) => {
     const n = at.get(key(e));
-    return n && Math.abs(n.y - e.y) < 1 && Math.abs(n.x - e.x) < 1 && Math.abs(n.h - e.h) < 1;
+    return n && !big(e) && Math.abs(n.y - e.y) < 1 && Math.abs(n.x - e.x) < 1 && Math.abs(n.h - e.h) < 1;
   }).map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h }));
 }
 

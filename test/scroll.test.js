@@ -7,7 +7,7 @@ import pngjs from 'pngjs';
 import { DEFAULTS } from '../src/config.js';
 import { crawl } from '../src/crawler.js';
 import { buildReport } from '../src/diff.js';
-import { contentBottom, floatingTop, mayScroll, shiftBetween, stitch } from '../src/scroll.js';
+import { contentBottom, floatingTop, mayScroll, shiftBetween, stitch, fixedOverlays } from '../src/scroll.js';
 import { Store } from '../src/store.js';
 import { FakeApp } from './fake-app.js';
 
@@ -156,4 +156,13 @@ test('dialog: an alert over another screen is compared alone, not the screen beh
   const b = pic('b.png', 160);
   assert.ok(comparePng(a, b, path.join(dir, 'd.png'), { points: 402 }).ratio > 0.5);
   assert.equal(comparePng(a, b, path.join(dir, 'd.png'), { points: 402, focus: dialogOf(alert, size) }).ratio, 0);
+});
+
+test('scroll: a section index that stays put is an overlay, a container behind the content is not', () => {
+  const size = { w: 402, h: 874 };
+  const index = { type: 'Other', label: 'Index', id: '', x: 380, y: 150, w: 20, h: 600 };
+  const card = { type: 'Other', label: 'Kontaktkarte', id: '', x: 0, y: 0, w: 402, h: 874 };
+  const row = (y) => ({ type: 'Cell', label: 'Mobil', id: '', x: 16, y, w: 370, h: 52 });
+  const out = fixedOverlays([index, card, row(500)], [index, card, row(300)], size);
+  assert.deepEqual(out, [{ x: 380, y: 150, w: 20, h: 600 }]);
 });

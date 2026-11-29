@@ -163,6 +163,7 @@ claude mcp add --scope user snappcrawl -- snappcrawl mcp
 | `compare` | the comparison of any two runs |
 | `screen` | one screen: path, texts and buttons that changed, and the head, base and diff pictures as images |
 | `review` · `set_baseline` · `ignore` | approve or reject changes, make a run the reference, leave an animation out |
+| `check` with `learn: true` | the same build as the baseline once more: what changes by itself is learned and left out from then on (see [Learning what changes by itself](#learning-what-changes-by-itself)) |
 
 **The result** (MCP, `check --json`, `diff --json`) says in words what changed, so an agent rarely needs the pictures:
 
@@ -436,6 +437,27 @@ removed "Hilfe"
 List cells and links pair the same way, but give no hints: in a list the content moves and changes on its own. The hints also work for runs that did not follow the baseline, as long as the screens were matched.
 
 `--no-follow` (`crawl.follow: false`, UI: uncheck *Follow the baseline*) explores freely as if there were no baseline.
+
+## Learning what changes by itself
+
+Two runs of the same build still differ where the app shows the time of day, live data, an animation or a gradient that renders a little differently each time. snappcrawl learns those places from a second run of the same build and leaves them out of every later comparison with that baseline:
+
+```bash
+snappcrawl check --learn     # no baseline yet: two runs, the first becomes the baseline
+                             # with a baseline: one more run of the same build
+snappcrawl learn show        # what is learned, per screen · learn forget drops it
+snappcrawl learn <run>       # learn from a run you already have (same build as the baseline)
+```
+
+MCP: `check` with `learn: true`. What is learned, per screen of the baseline:
+
+- **pixels** that changed: left out of the pixel comparison (drawn dashed in the web UI);
+- **texts** that changed, by their place: a text there is no change, whatever it says (the time and the phase in "SO · 20:01 · WIND-DOWN"); everything else on the screen is still compared;
+- **buttons** of the baseline that were renamed, moved or gone in the second run.
+
+The result says what was learned, which screens change mostly by themselves (more than half of their pixels: only their texts and buttons say something there), and which screens only one of the two runs reached (`unstable`: the crawl took another way, nothing learned). Learning again with one more run adds to it, for example a "now" line in a calendar that is elsewhere at another time of day. A new baseline starts without it. It is stored with the baseline, in `runs/<baseline>/volatile.json`.
+
+Learn only from a run of the same build: whatever differs is taken as noise.
 
 ## Ignoring areas
 
@@ -714,6 +736,7 @@ Then `snappcrawl diff --ai`, or **Notes** in the web UI. Global settings live in
 | `snappcrawl review …` | list changes, or `review <id\|all> <approve\|reject\|undo>` |
 | `snappcrawl report [base] [head]` | HTML report to `.snappcrawl/reports/` · `--full --out <file>` |
 | `snappcrawl notes [base] [head]` | model notes for the changes |
+| `snappcrawl check --learn` · `learn [run]` · `learn show` · `learn forget` | learn what changes by itself from a second run of the same build (see [Learning what changes by itself](#learning-what-changes-by-itself)) |
 | `snappcrawl ignore [screen]` · `ignore rm <n>` | leave a screen (or `--area x,y,w,h`) out of the pixel comparison, list or remove rules |
 | `snappcrawl config` · `config set <key> <value>` | show or change global settings |
 | `snappcrawl init` · `demo` · `migrate` · `help` | config file, sample data, move old data, help |
@@ -738,6 +761,7 @@ Then `snappcrawl diff --ai`, or **Notes** in the web UI. Global settings live in
 │   └── snappcrawl-<app>-<head>-<summary|full>.html
 ├── runs/<run-id>/
 │   ├── atlas.json               # screens, edges, paths, device info
+│   ├── volatile.json            # a baseline: what changes by itself (snappcrawl check --learn)
 │   └── screens/s000.png …
 └── diffs/<base>__<head>/
     ├── report.json              # statuses, regions, review decisions, notes
