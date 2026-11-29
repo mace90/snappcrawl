@@ -552,6 +552,16 @@ By default a crawl sees what fits on the screen: buttons further down a long pag
 
 Scrolling is a slow swipe over 30 % of the height; how far the content moved is measured on the elements before and after, so momentum does not matter. The reach is a fixed length, half a screen per page of `crawl.maxScrollPages` (5, `--scroll-pages <n>`), cut off exactly, so two runs cover the same part of a page. Pages also end when nothing moves any more or two pages share no element. What iOS 26 changes while scrolling is kept out of the comparison: the blurred edge above a bottom bar, a floating search field that shrinks and grows, an A–Z index that stays put. Two crawls of the iOS Settings with `--scroll` compare 16 of 16 screens as identical. Cost: about 2–3 s per page. In the iOS Settings (depth 1) it found 16 screens instead of 10, among them *Datenschutz & Sicherheit*, *Apps* and *Entwickler*, all below the fold. A run with `--scroll` stores it in its limits, so `check` against such a baseline scrolls too.
 
+## Settings stay as they were
+
+A crawl taps nearly everything, but it maps the app and should not change it: a switch left off or another language chosen changes what the next run finds, and the comparison reports it as a change. With `crawl.keepSettings` (on by default) the crawler sets back what its taps changed:
+
+- **Switches:** after a tap on a switch whose value changed, the switch is scrolled to and tapped again, and checked.
+- **Choices:** a screen reached through a row that shows a value (*Sprache · Deutsch (Deutschland)*, or *Stimme, Deutsch (Stimme 2)*) where that value is a row is a choice. After every tap there, also one that opens a page about the choice (*Englisch (Indien)*), the row above is read again; when its value changed, the old value is chosen again and checked.
+- **Pickers of other processes:** some rows open a view the app's tree does not list, a few seconds after the tap (the contact picker behind *Siri > Meine Informationen*). A row that seems to open nothing gets one more look before the next tap, and a screen that suddenly lists nothing but the app is closed with a fresh start instead of being tapped into blindly.
+
+The log says what was set back (`switch "…" set back to on`, `changed "Sprache" to "…" · choosing "…" again`); what could not be set back is a warning. Every change is in the run's `meta.settings`. `crawl.keepSettings: false` leaves the app as the taps made it.
+
 ## Safety: the blocklist
 
 Elements whose label contains a blocklisted word are never tapped. Defaults: `log out`, `sign out`, `delete account`, `buy`, `purchase`, `pay now`, plus German equivalents. Extend it per app in `crawl.blocklist`. Skipped actions are logged as `action.skip`.
@@ -634,6 +644,7 @@ Both options are also in the web UI under **Setup → Limits and interruptions**
 | `crawl.maxPerList` | `0` | only the first n cells of each list, `0` = all (`--max-per-list`) |
 | `crawl.scroll` | `false` | scroll long screens page by page (`--scroll`, see [Long screens](#long-screens-scrolling)) |
 | `crawl.maxScrollPages` | `5` | with scroll: at most this many pages below the first (`--scroll-pages`) |
+| `crawl.keepSettings` | `true` | set back a switch or a choice a tap changed (see [Settings stay as they were](#settings-stay-as-they-were)) |
 | `diff.threshold` | `0.05` | per-pixel colour tolerance (0–1); at 0.1 a white card on the light gray iOS background goes unnoticed |
 | `diff.minChangedRatio` | `0.0005` | share of changed pixels below which a screen counts as unchanged |
 | `diff.ignoreStatusBar` | `true` | masks the clock and battery area |

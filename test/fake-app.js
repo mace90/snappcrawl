@@ -28,6 +28,9 @@ const SCREENS = {
   notif: { title: 'Mitteilungen', els: [back] },
   long: { title: 'Alle Übungen', els: [back] },
   secret: { title: 'Geheim', els: [back] },
+  unit: { title: 'Einheit', els: [back] },
+  color: { title: 'Farbe', els: [back] },
+  stone: { title: 'Stein', els: [back, text('1 Stein sind 6,35 kg', 200)] },
 };
 
 const WIRE = { profile2: 'profile', news: 'home', splash: 'splash', login: 'login', home: 'home', workouts: 'workouts', detail: 'detail', player: 'player', profile: 'profile', edit: 'edit', settings: 'settings', notif: 'notif', otp: 'login' };
@@ -46,6 +49,12 @@ const WIRE = { profile2: 'profile', news: 'home', splash: 'splash', login: 'logi
 //   changes: { screen: { label: { label, y, to } } }  a button renamed, moved, or leading elsewhere
 //   pin: { code, pad }         an app lock on every start: a number pad (pad: true, sends on the
 //                              last digit) or a secure field with "Weiter"; a wrong PIN is counted
+//   picker: n                  settings has a row "Meine Karte, Keine" that opens a contact picker n reads
+//                              later (like Siri > "Meine Informationen"); the tree lists only the app
+//                              while it shows, and a tap anywhere in it chooses a contact
+//   prefs: true                settings has two choices, "Einheit" (value "Kilogramm") and "Farbe, Blau"
+//                              (the value in the label), lists that keep the tapped row,
+//                              and a switch "Töne" (a CheckBox, value 1 or 0)
 //   feed: true                 home has a news cell and an ad cell whose texts change on every read
 const HEADLINES = ['Dow erases losses to end positive', 'DAX klettert auf Rekordhoch', 'Ölpreis fällt den dritten Tag'];
 const SPONSORS = ['Fisher Investments', 'günstig-heizen.de', 'Depot24'];
@@ -54,8 +63,14 @@ const sheetEls = () => [text('Neu: Watchlists', 300), text('Behalte deine Kurse 
 const consentEls = () => [text('Ihre Privatsphäre ist uns wichtig', 200), text('Wir verwenden Cookies, wenn Sie auf Alle akzeptieren tippen.', 260), btn('Alle akzeptieren', 600), btn('Alle ablehnen', 660), { ...btn('Datenschutzerklärung', 720, 'Link'), web: true }];
 
 export class FakeApp {
-  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '' } = {}) {
-    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead });
+  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0 } = {}) {
+    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker });
+    this.unit = 'Kilogramm';
+    this.color = 'Blau';
+    this.sound = true;
+    this.endSound = true;
+    this.contact = null; // picker: the contact chosen in the picker, none at first // prefs and long: the last row of the long list is a switch "Ton am Ende"
+
     this.offset = 0; // scroll position of the long list (long: its number of rows)
     this.swipes = 0;
     this.pinFails = 0;
@@ -103,6 +118,7 @@ export class FakeApp {
     if (this.overlay === 'sheet') this.sheetsShown++;
     if (!this.overlay && this.pin && this.loggedIn) this.overlay = 'pin';
     this.pinTyped = '';
+    this.pickerIn = 0;
   }
   checkPin() {
     if (this.pinTyped === this.pin.code) {
@@ -137,6 +153,7 @@ export class FakeApp {
     return this.running;
   }
   async elements() {
+    if (this.pickerIn > 0 && --this.pickerIn === 0) this.overlay = 'picker';
     if (this.moving) {
       const { from, reads } = this.moving;
       const now = this.screenEls();
@@ -156,6 +173,7 @@ export class FakeApp {
     if (!this.running) return [{ type: 'Application', label: 'SpringBoard', x: 0, y: 0, w: W, h: H, enabled: true, value: '', id: '' }];
     if (this.front === 'safari') return [{ type: 'Application', label: 'Safari', x: 0, y: 0, w: W, h: H, enabled: true, value: '', id: '' }, text('pulse.app'), { ...btn('pulse.app/help', 200, 'Link'), web: true }];
     const appEl = { type: 'Application', label: 'Pulse', x: 0, y: 0, w: W, h: H, enabled: true, value: '', id: '' };
+    if (this.overlay === 'picker') return [appEl]; // another process's view: nothing of it in the tree
     if (this.overlay === 'sheet') return [appEl, ...sheetEls()];
     if (this.overlay === 'welcome') return [appEl, text('Willkommen bei Pulse', 200), btn('Loslegen', 700)];
     if (this.overlay === 'pin') {
@@ -174,6 +192,10 @@ export class FakeApp {
     }
     if (this.long && this.screen === 'home') els.push(btn('Alle Übungen', 480));
     if (this.screen === 'long') els.push(...this.longRows());
+    if (this.prefs && this.screen === 'settings') els.push({ ...btn('Einheit', 400, 'Cell'), value: this.unit }, btn(`Farbe, ${this.color}`, 520, 'Cell'), { ...btn('Töne', 460, 'CheckBox'), value: this.sound ? '1' : '0' });
+    if (this.prefs && this.screen === 'color') els.push(...['Blau', 'Rot'].map((u, i) => btn(u, 200 + i * 60, 'Cell')));
+    if (this.prefs && this.screen === 'unit') els.push(...['Kilogramm', 'Pfund', 'Stein'].map((u, i) => btn(u, 200 + i * 60, 'Cell')));
+    if (this.picker && this.screen === 'settings') els.push(btn(`Meine Karte, ${this.contact || 'Keine'}`, 350, 'Cell'));
     if (this.external && this.screen === 'home') els.push(btn('Website', 480));
     if (this.extra && this.screen === 'home') els.push(btn('Neu', 250));
     if (this.feed && this.screen === 'home') {
@@ -192,6 +214,8 @@ export class FakeApp {
   }
   async tap(x, y) {
     const hits = (await this.elements()).filter((e) => e.type !== 'Application' && e.type !== 'Alert').filter((e) => x >= e.x && x <= e.x + e.w && y >= e.y && y <= e.y + e.h);
+    // picker: it may come up just as the tap lands; a tap anywhere in it chooses someone
+    if (this.overlay === 'picker') return void ((this.contact = 'Anna Haro'), (this.overlay = null), this.taps.push('(picker)'));
     const el = (this.restore && hits.find((e) => e.type !== 'StaticText')) || hits[0]; // restore: a title over the back button does not take its tap
     if (!el) return;
     if (this.alertVisible && !el.alert) return; // the prompt blocks the app
@@ -251,6 +275,14 @@ export class FakeApp {
     }
     if (this.extra && this.screen === 'home' && el.label === 'Neu') return void this.stack.push('news');
     if (this.long && this.screen === 'home' && el.label === 'Alle Übungen') return void this.stack.push('long');
+    if (this.prefs && this.screen === 'settings' && el.label === 'Einheit') return void this.stack.push('unit');
+    if (this.prefs && this.screen === 'settings' && el.label.startsWith('Farbe, ')) return void this.stack.push('color');
+    if (this.prefs && this.screen === 'color' && ['Blau', 'Rot'].includes(el.label)) return void (this.color = el.label);
+    if (this.picker && this.screen === 'settings' && el.label.startsWith('Meine Karte')) return void (this.pickerIn = this.picker);
+    if (this.prefs && this.screen === 'settings' && el.label === 'Töne') return void (this.sound = !this.sound);
+    if (this.prefs && this.screen === 'unit' && el.label === 'Stein') return void ((this.unit = 'Stein'), this.stack.push('stone')); // chosen and a page about it opens
+    if (this.prefs && this.screen === 'long' && el.label === 'Ton am Ende') return void ((this.endSound = !this.endSound), (this.offset = 0)); // the list reloads and is at the top again
+    if (this.prefs && this.screen === 'unit' && ['Kilogramm', 'Pfund', 'Stein'].includes(el.label)) return void (this.unit = el.label);
     if (this.screen === 'long' && el.label === this.dead) return; // dead: a row that opens nothing (the list stays where it was)
     if (this.screen === 'long' && /^Übung [A-Z]$/.test(el.label)) return void this.stack.push(el.label === 'Übung R' ? 'secret' : 'detail'); // R: the 18th row
     if (this.screen === 'home' && el.label === 'Profil' && ++this.profileTaps === this.flaky) return void this.stack.push('profile2');
@@ -293,7 +325,7 @@ export class FakeApp {
     const out = [];
     for (let i = 0; i < this.long; i++) {
       const y = 120 + i * 50 - this.offset;
-      if (y + 44 > 100 && y < 818) out.push({ ...btn(`Übung ${String.fromCharCode(65 + i)}`, y, 'Cell'), h: 44 });
+      if (y + 44 > 100 && y < 818) out.push(this.prefs && i === this.long - 1 ? { ...btn('Ton am Ende', y, 'CheckBox'), h: 44, value: this.endSound ? '1' : '0' } : { ...btn(`Übung ${String.fromCharCode(65 + i)}`, y, 'Cell'), h: 44 });
     }
     return out;
   }
