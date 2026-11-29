@@ -226,7 +226,8 @@ export class IosSimulator {
 
   async launch() {
     await sh('xcrun', ['simctl', 'terminate', this.udid, this.bundleId]).catch(() => {});
-    await sh('xcrun', ['simctl', 'launch', this.udid, this.bundleId]);
+    // the first start on a copy just booted can take over a minute
+    await sh('xcrun', ['simctl', 'launch', this.udid, this.bundleId], { timeout: 180_000 });
   }
 
   // Like a first start: empty the app's data container (documents, settings, caches, cookies)

@@ -122,7 +122,9 @@ const tabKey = (a) => `tab:${a.id || norm(a.label) || Math.round(a.x)}`;
 // "Verlauf löschen", "Vorschläge zurücksetzen", a "+" or a trash can). As a whole word, so
 // "Neuigkeiten" or "Adresse" stay. crawl.mode "explore" taps them too, for a full mind map,
 // best on a copy of a golden simulator.
-export const WRITES = /(^|[\s,(„"'])(neue?[rsnm]?|new|hinzufügen|add|erstellen|create|anlegen|verfassen|compose|senden|send|abschicken|teilen|share|posten|veröffentlichen|publish|hochladen|upload|löschen|delete|entfernen|remove|zurücksetzen|reset|speichern|save|abonnieren|subscribe)(?=$|[\s,.…:)“"'])/i;
+// (a word boundary is anything but a letter or a digit: "￼Hinzufügen" in Calendar has a symbol
+// placeholder, U+FFFC, right before the word)
+export const WRITES = /(^|[^\p{L}\p{N}])(neue?[rsnm]?|new|hinzufügen|add|erstellen|create|anlegen|verfassen|compose|senden|send|abschicken|teilen|share|posten|veröffentlichen|publish|hochladen|upload|löschen|delete|entfernen|remove|zurücksetzen|reset|speichern|save|abonnieren|subscribe)(?=$|[^\p{L}\p{N}])/iu;
 export const WRITE_SYMBOLS = /^(plus|plus\.circle(\.fill)?|plus\.app(\.fill)?|square\.and\.pencil|square\.and\.arrow\.up|trash(\.fill|\.circle(\.fill)?)?|paperplane(\.fill)?|arrow\.up\.circle\.fill|minus\.circle(\.fill)?|\+)$/i;
 // Lists whose rows are plain text (SwiftUI, iOS 26 Contacts: "John Appleseed" as StaticText,
 // 384 × 60 pt): full width, a row's height, a short label, at least two of the same size. A
@@ -594,7 +596,13 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       try {
         return await launchOnce();
       } catch (e) {
-        if (!e.notInFront || attempt >= 3) throw e;
+        if (attempt >= 3) throw e;
+        if (!e.notInFront) {
+          // the launch command itself failed (a busy simulator): once more after a moment
+          log('WARN', `app.launch failed · ${clip(e.message, 120)} · trying again (${attempt + 1}/3)`);
+          await sleep(3000);
+          continue;
+        }
         const running = await (driver.appState ? driver.appState().then((x) => Number(x) >= 2) : driver.isRunning()).catch(() => true);
         const report = await driver.crashReport?.(t0).catch(() => null);
         if (running && !report) throw e; // started, but something else is in front: not a crash
@@ -934,6 +942,18 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
 
 
   async function register(o, depth, pathRefs, via, parent = null, base = null) {
+    // following the baseline: buttons it had here and that are missing now may only come a
+    // moment later (Calendar on a copy just booted hangs its toolbar in seconds after the rest).
+    // Read again a few times before the screen is kept without them.
+    if (base?.actions?.length) {
+      const missing = (x) => base.actions.filter((a) => !a.page && !a.tab && !findEl(x.els, a)).length;
+      for (let i = 0; i < 3 && missing(o); i++) {
+        await sleep(c.settleMs);
+        const n = await observeSettled();
+        if (!n.els.length || appLabel(n.els) !== appLabel(o.els)) break;
+        if (missing(n) < missing(o)) o = n;
+      }
+    }
     const size = screenSize(o.els);
     const id = `s${String(atlas.screens.length).padStart(3, '0')}`;
     const file = `screens/${id}.png`;
@@ -1067,13 +1087,39 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
 
   // From screens[k] (on screen now) along the taps to the last of screens. Every step is
   // checked by similarity; a step that lands elsewhere gets the dismiss treatment.
+  // An element not there (yet): a toolbar that comes a moment after the rest of the screen
+  // (Calendar on a copy just booted). A few reads more before tapping at the place it had,
+  // where there may be nothing now.
+  async function untilThere(o, ref) {
+    for (let i = 0; i < 3 && !ref.page && !findEl(o.els, ref); i++) {
+      await sleep(c.settleMs);
+      const n = await observeSettled();
+      if (!n.els.length || appLabel(n.els) !== appLabel(o.els)) break;
+      o = n;
+    }
+    return o;
+  }
+
+  // Nearly screen t (a part of it missing): it may still be coming together, a toolbar hung in
+  // late after a start. Read again a few times before calling it another screen.
+  async function nearly(o, t) {
+    let m = score(o, t);
+    for (let i = 0; i < 3 && m < threshold && m >= threshold * 0.6; i++) {
+      await sleep(c.settleMs);
+      const n = await observeSettled();
+      const v = score(n, t);
+      if (v > m) [o, m] = [n, v];
+    }
+    return o;
+  }
+
   async function replayFrom(o, steps, k) {
     for (let i = k + 1; i < steps.length; i++) {
-      o = await seek(o, steps[i].path.at(-1), steps[i - 1]);
+      o = await untilThere(await seek(o, steps[i].path.at(-1), steps[i - 1]), steps[i].path.at(-1));
       const p = locate(o.els, steps[i].path.at(-1));
       await driver.tap(p.x, p.y);
       await settle();
-      o = await ensureAuth(await observeSettled());
+      o = await nearly(await ensureAuth(await observeSettled()), steps[i]);
       if (!is(o, steps[i])) o = await dismissInterstitials(o, (x) => is(x, steps[i]), 'replay');
       if (!is(o, steps[i])) return { o, ok: false };
     }
@@ -1196,8 +1242,15 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       await checkEntry(o);
       if (s.oneTime) return null;
       const path = chain(s); // the entry point may have moved
-      const k = deepest(o, path);
+      let k = deepest(o, path);
+      // no screen of the path recognised: it may still be coming together after the start
+      for (let i = 0; i < 3 && k < 0; i++) {
+        await sleep(c.settleMs);
+        o = await observeSettled();
+        k = deepest(o, path);
+      }
       if (k >= 0) o = (await replayFrom(o, path, k)).o;
+      o = await nearly(o, s);
       const m = score(o, s);
       if (m >= threshold) {
         log('STEP', `replay ${s.id} ok · match ${m.toFixed(2)}`);
@@ -1318,7 +1371,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
           }
           prog.done++;
           progress();
-          let at = await seek(o, act, s);
+          let at = await untilThere(await seek(o, act, s), act);
           // nothing listed but the app itself: a view of another process covers the screen (the
           // contact picker of Settings > Siri > "Meine Informationen" comes seconds after its tap,
           // and its rows are not in the app's tree). A tap now would choose in it blindly: the

@@ -7,6 +7,10 @@
 - *Not reached* instead of new or broken: screens the new run did not get to because it ended early, and screens beyond what the baseline tapped before it stopped. A screen is new only when the baseline tapped the same button and got elsewhere. `counts.notReached` in the JSON, a line in the terminal report.
 - Nothing to tap on the start screen (controls drawn without accessibility, like an image of a click wheel): a warning in the log and `coverage` in the check result, instead of a quiet pass.
 - A read the simulator's accessibility service does not answer in time ("did not answer within the query's 10.0s timeout · retry the read", seen on a CI machine) is read again, up to three times, instead of ending the run.
+- Parts of a screen that come late (Calendar on a copy just booted hangs its toolbar in seconds after the rest): a button the baseline had there, a button about to be tapped and a screen of a replayed path that is nearly recognised are read again a few times before the run moves on. Before, a late toolbar turned 4 screens into "unreachable".
+- A launch command that fails (a busy simulator) is tried again, up to three times; `simctl launch` may take up to 3 minutes on a copy just booted.
+- An app that opens on an inner screen it remembered (Calendar on an event, only a way back) is told apart from controls without accessibility, in the log and in `coverage`.
+- Test mode: a word boundary is anything but a letter or a digit, so "￼Hinzufügen" (a symbol placeholder before the word) is left alone too.
 - Lists whose rows are plain text (iOS 26 Contacts: full width, a row's height, two or more of the same size) are tapped like cells; before, Contacts had no actions at all.
 
 ### The same start for every run

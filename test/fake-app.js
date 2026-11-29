@@ -51,6 +51,9 @@ const WIRE = { profile2: 'profile', news: 'home', splash: 'splash', login: 'logi
 //                              last digit) or a secure field with "Weiter"; a wrong PIN is counted
 //   textList: true             the rows of the long list are plain text (StaticText, full width), like
 //                              the contacts list of iOS 26
+//   late: n                    after each start "Profil" on home comes only after n reads (a toolbar
+//                              hung in late, like Calendar on a copy just booted)
+//   launchFails: [n …]         the launch command fails once at these launches (a busy simulator)
 //   crashOnLaunch: [n …]       these launches (1 = the first) crash while the app starts
 //   writer: true               home has "Neuer Eintrag" and a "plus" button; each tap creates an entry
 //   picker: n                  settings has a row "Meine Karte, Keine" that opens a contact picker n reads
@@ -67,8 +70,8 @@ const sheetEls = () => [text('Neu: Watchlists', 300), text('Behalte deine Kurse 
 const consentEls = () => [text('Ihre Privatsphäre ist uns wichtig', 200), text('Wir verwenden Cookies, wenn Sie auf Alle akzeptieren tippen.', 260), btn('Alle akzeptieren', 600), btn('Alle ablehnen', 660), { ...btn('Datenschutzerklärung', 720, 'Link'), web: true }];
 
 export class FakeApp {
-  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [] } = {}) {
-    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch });
+  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [], launchFails = [], late = 0 } = {}) {
+    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch, launchFails, late });
     this.launches = 0;
     this.crashedAt = 0; // crashOnLaunch: when the last start crashed
     this.entries = 0; // writer: entries created by a tap on "Neuer Eintrag" or "plus"
@@ -115,6 +118,10 @@ export class FakeApp {
   }
   async launch() {
     // crashOnLaunch: these launches (1 = the first) crash while the app starts
+    if (this.launchFails.includes(this.launches + 1) && !this.failedOnce?.has(this.launches + 1)) {
+      (this.failedOnce ??= new Set()).add(this.launches + 1);
+      throw new Error('xcrun simctl launch → Command failed'); // launchFails: the command itself fails, once
+    }
     if (this.crashOnLaunch.includes(++this.launches)) return void Object.assign(this, { running: false, crashedAt: Date.now() });
     this.front = 'app';
     // restore: like iOS Settings, a logged-in app reopens on the screen it was left on
@@ -128,6 +135,7 @@ export class FakeApp {
     if (!this.overlay && this.pin && this.loggedIn) this.overlay = 'pin';
     this.pinTyped = '';
     this.pickerIn = 0;
+    this.lateReads = this.late; // late: "Profil" on home only after this many reads of home
   }
   checkPin() {
     if (this.pinTyped === this.pin.code) {
@@ -201,7 +209,8 @@ export class FakeApp {
     else if (s.otp) els.push({ ...btn('Code', 200, 'TextField'), value: this.fields.code || '' }, btn('Bestätigen', 300));
     else {
       const ch = this.changes[this.screen] || {};
-      els.push(...s.els.map((e) => (ch[e.label] ? { ...e, label: ch[e.label].label ?? e.label, y: ch[e.label].y ?? e.y, orig: e.label } : e)));
+      const hidden = this.screen === 'home' && this.lateReads > 0 && this.lateReads-- > 0 ? 'Profil' : null;
+      els.push(...s.els.filter((e) => e.label !== hidden).map((e) => (ch[e.label] ? { ...e, label: ch[e.label].label ?? e.label, y: ch[e.label].y ?? e.y, orig: e.label } : e)));
     }
     if (this.long && this.screen === 'home') els.push(btn('Alle Übungen', 480));
     if (this.screen === 'long') els.push(...this.longRows());

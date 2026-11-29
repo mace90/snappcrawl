@@ -96,3 +96,22 @@ test('robust: an app that opens on an inner screen (only a way back) is told apa
   const r = summarize(buildReport({ store, baseId: one.atlas.meta.id, headId: two.atlas.meta.id, cfg: setup(new FakeApp()) }), store);
   assert.equal(r.coverage, 'start screen only: the app opened on an inner screen it remembered');
 });
+
+test('robust: a launch command that fails (a busy simulator) is tried again', async () => {
+  const { atlas, logs } = await run(newStore(), new FakeApp({ launchFails: [1] }), { launchMs: 1, launchTimeoutMs: 50 });
+  assert.equal(atlas.meta.status, 'done', logs.join('\n'));
+  assert.ok(logs.some((m) => /^WARN app\.launch failed · .*Command failed · trying again \(2\/3\)$/.test(m)), logs.join('\n'));
+  assert.equal(atlas.meta.launchCrashes.length, 0, 'not a crash');
+});
+
+test('robust: following the baseline, a button that comes late is waited for, not taken as gone', async () => {
+  const store = newStore();
+  const base = await run(store, new FakeApp());
+  store.setBaseline(base.atlas.meta.id);
+  const app = new FakeApp({ late: 4 });
+  const late = await run(store, app);
+  const home = late.atlas.screens.find((s) => s.name === 'Hallo, Lena');
+  assert.ok(home.actions.some((a) => a.label === 'Profil'), 'Profil kept on the start screen');
+  const r = buildReport({ store, baseId: base.atlas.meta.id, headId: late.atlas.meta.id, cfg: setup(app) });
+  assert.equal(r.screens.filter((s) => s.reason === 'unreachable').length, 0, JSON.stringify(r.screens.map((s) => [s.name, s.status, s.reason])));
+});
