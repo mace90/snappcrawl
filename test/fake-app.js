@@ -43,12 +43,13 @@ const WIRE = { profile2: 'profile', news: 'home', splash: 'splash', login: 'logi
 //   ad: true                   a web ad banner on every screen whose text changes on every read
 //   onboarding: true           a welcome screen on the very first launch only ("Loslegen")
 //   flaky: n                   the n-th tap on "Profil" (home) shows the profile with leftovers behind it
-//   extra: true                home has a new button "Neu" (a new screen, before "Workouts")
+//   extra: true                home has a new button "Aktuell" (a new screen, before "Workouts")
 //   lag: n                     after a tap that opens a screen, the next n reads show the old and the new
 //                              screen at once (a push animation), the one after an empty screen (loading)
 //   changes: { screen: { label: { label, y, to } } }  a button renamed, moved, or leading elsewhere
 //   pin: { code, pad }         an app lock on every start: a number pad (pad: true, sends on the
 //                              last digit) or a secure field with "Weiter"; a wrong PIN is counted
+//   writer: true               home has "Neuer Eintrag" and a "plus" button; each tap creates an entry
 //   picker: n                  settings has a row "Meine Karte, Keine" that opens a contact picker n reads
 //                              later (like Siri > "Meine Informationen"); the tree lists only the app
 //                              while it shows, and a tap anywhere in it chooses a contact
@@ -63,8 +64,9 @@ const sheetEls = () => [text('Neu: Watchlists', 300), text('Behalte deine Kurse 
 const consentEls = () => [text('Ihre Privatsphäre ist uns wichtig', 200), text('Wir verwenden Cookies, wenn Sie auf Alle akzeptieren tippen.', 260), btn('Alle akzeptieren', 600), btn('Alle ablehnen', 660), { ...btn('Datenschutzerklärung', 720, 'Link'), web: true }];
 
 export class FakeApp {
-  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0 } = {}) {
-    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker });
+  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false } = {}) {
+    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer });
+    this.entries = 0; // writer: entries created by a tap on "Neuer Eintrag" or "plus"
     this.unit = 'Kilogramm';
     this.color = 'Blau';
     this.sound = true;
@@ -196,8 +198,9 @@ export class FakeApp {
     if (this.prefs && this.screen === 'color') els.push(...['Blau', 'Rot'].map((u, i) => btn(u, 200 + i * 60, 'Cell')));
     if (this.prefs && this.screen === 'unit') els.push(...['Kilogramm', 'Pfund', 'Stein'].map((u, i) => btn(u, 200 + i * 60, 'Cell')));
     if (this.picker && this.screen === 'settings') els.push(btn(`Meine Karte, ${this.contact || 'Keine'}`, 350, 'Cell'));
+    if (this.writer && this.screen === 'home') els.push(btn('Neuer Eintrag', 540), { ...btn('plus', 20), x: 340, w: 44, h: 44 });
     if (this.external && this.screen === 'home') els.push(btn('Website', 480));
-    if (this.extra && this.screen === 'home') els.push(btn('Neu', 250));
+    if (this.extra && this.screen === 'home') els.push(btn('Aktuell', 250));
     if (this.feed && this.screen === 'home') {
       const n = this.feedReads++;
       els.push({ ...btn('', 540, 'Cell'), h: 60 }, text(HEADLINES[n % 3], 555), text(`vor ${n % 50 + 1} Std.`, 575));
@@ -273,11 +276,12 @@ export class FakeApp {
       }
       return;
     }
-    if (this.extra && this.screen === 'home' && el.label === 'Neu') return void this.stack.push('news');
+    if (this.extra && this.screen === 'home' && el.label === 'Aktuell') return void this.stack.push('news');
     if (this.long && this.screen === 'home' && el.label === 'Alle Übungen') return void this.stack.push('long');
     if (this.prefs && this.screen === 'settings' && el.label === 'Einheit') return void this.stack.push('unit');
     if (this.prefs && this.screen === 'settings' && el.label.startsWith('Farbe, ')) return void this.stack.push('color');
     if (this.prefs && this.screen === 'color' && ['Blau', 'Rot'].includes(el.label)) return void (this.color = el.label);
+    if (this.writer && this.screen === 'home' && (el.label === 'Neuer Eintrag' || el.label === 'plus')) return void this.entries++;
     if (this.picker && this.screen === 'settings' && el.label.startsWith('Meine Karte')) return void (this.pickerIn = this.picker);
     if (this.prefs && this.screen === 'settings' && el.label === 'Töne') return void (this.sound = !this.sound);
     if (this.prefs && this.screen === 'unit' && el.label === 'Stein') return void ((this.unit = 'Stein'), this.stack.push('stone')); // chosen and a page about it opens

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The same start for every run
+- Golden simulator: `snappcrawl golden create <simulator>` copies a simulator you set up to *snappcrawl golden …* and makes it the default device. Every crawl on it runs on a fresh copy (clone about 8 s, boot about 45 s) that is deleted afterwards, so nothing a run changes reaches the next one. `golden open` / `close` to change it, `golden install <App.app>`, `golden rm`. Builds from `--build`, MCP `check` and `--reinstall` go into the copy. Copies of killed crawls are deleted by the next crawl.
+- Test mode (`crawl.mode: "test"`, the default): buttons that create, send, share or delete (*Neue …, Hinzufügen, Senden, Löschen, Zurücksetzen*, `plus`, `trash` …, as whole words) are not tapped; the log and the screen's `left` list them. `--explore` (`crawl.mode: "explore"`, UI mode, MCP `explore`) taps them for a full map. A run stores its mode, a check takes the baseline's. Found with Reminders: a run tapped "Neue Erinnerung für Heute" and left a reminder behind.
+
 ### Settings stay as they were
 - `crawl.keepSettings` (on by default): a switch a tap changed is tapped back; on a choice screen (reached through a row that shows its value, in the value field or as "Label, Value", where that value is a row) the row above is read again after each tap, also one that opens a page about the choice, and a changed value is chosen back. A switch further down is scrolled to before it is tapped back and checked. Both are checked; what could not be set back is a warning, every change is in `meta.settings`. Found with 150 screens of iOS Settings: a run chose another Siri language, and the next run reported it as a change.
 - Views of other processes: a row that seems to open nothing gets one more look before the next tap on its screen (+1 read), and a read that lists nothing but the app (the contact picker of Siri > "Meine Informationen", seconds after its tap) is closed with a fresh start, never tapped into blindly.

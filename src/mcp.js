@@ -11,6 +11,7 @@ import { runChecks } from './doctor.js';
 import { listAllDevices, makeDriver } from './drivers/index.js';
 import { DEFAULT_WDA_URL } from './drivers/ios-device.js';
 import { buildApp, buildRef, installApp } from './build.js';
+import { goldenOf, installIntoGolden } from './golden.js';
 import { crawlPair } from './pair.js';
 import { applyReview } from './report.js';
 import { summarize, summaryMarkdown } from './summary.js';
@@ -80,6 +81,7 @@ export const TOOLS = [
         then: str('a second build installed side by side: bundleId becomes the baseline, this one is compared with it'),
         intro: { type: 'string', enum: ['keep', 'skip', 'fresh'], description: 'screens shown only on the first start' },
         scroll: { type: 'boolean', description: 'scroll long screens page by page: tap what is below the fold, compare the whole page (slower; default: as in the baseline)' },
+        explore: { type: 'boolean', description: 'also tap what creates, sends or deletes (New, Add, +, Send, Delete) for a full map; default: as in the baseline, else a test that changes no data' },
         wait: num('seconds to wait for the result before answering with the progress (default 45)'),
       },
     },
@@ -180,7 +182,7 @@ export function startMcp({ cfg, store, version = '', input = process.stdin, outp
     if (!run.app.bundleId && !building) throw new Error('which app? · pass bundleId (list_apps shows them) or set app.bundleId in snappcrawl.config.json');
     // like the baseline, so its screens are all within reach; else a quick first map
     const lim = baselineLimits(store, a.then ? run.app.bundleId : run.crawl.against || run.app.bundleId) || {};
-    Object.assign(run.crawl, { maxScreens: a.maxScreens || lim.maxScreens || 40, maxDepth: a.maxDepth || lim.maxDepth || 4, timeLimitMin: a.minutes || lim.timeLimitMin || 10, maxPerList: lim.maxPerList || 0, scroll: a.scroll ?? !!lim.scroll, maxScrollPages: lim.maxScrollPages || 5 });
+    Object.assign(run.crawl, { maxScreens: a.maxScreens || lim.maxScreens || 40, maxDepth: a.maxDepth || lim.maxDepth || 4, timeLimitMin: a.minutes || lim.timeLimitMin || 10, maxPerList: lim.maxPerList || 0, scroll: a.scroll ?? !!lim.scroll, maxScrollPages: lim.maxScrollPages || 5, mode: a.explore != null ? (a.explore ? 'explore' : 'test') : lim.mode || run.crawl.mode || 'test' });
     if (lim.prefer?.length) run.crawl.prefer = lim.prefer;
     if (a.intro) run.crawl.intro = a.intro;
     if ([...jobs.values()].some((j) => j.running)) throw new Error('a check is already running · check_status or stop it first');
@@ -218,7 +220,7 @@ export function startMcp({ cfg, store, version = '', input = process.stdin, outp
           run.app.bundleId = a.bundleId || built.bundleId;
           job.app = run.app.bundleId;
           const lim = baselineLimits(store, run.app.bundleId) || {};
-          Object.assign(run.crawl, { maxScreens: a.maxScreens || lim.maxScreens || 40, maxDepth: a.maxDepth || lim.maxDepth || 4, timeLimitMin: a.minutes || lim.timeLimitMin || 10, scroll: a.scroll ?? !!lim.scroll, maxScrollPages: lim.maxScrollPages || 5 });
+          Object.assign(run.crawl, { maxScreens: a.maxScreens || lim.maxScreens || 40, maxDepth: a.maxDepth || lim.maxDepth || 4, timeLimitMin: a.minutes || lim.timeLimitMin || 10, scroll: a.scroll ?? !!lim.scroll, maxScrollPages: lim.maxScrollPages || 5, mode: a.explore != null ? (a.explore ? 'explore' : 'test') : lim.mode || run.crawl.mode || 'test' });
         }
         if (a.appPath) {
           if (platform !== 'ios-sim') throw new Error('appPath installs on a simulator · on an iPhone install it with Xcode');
@@ -229,13 +231,13 @@ export function startMcp({ cfg, store, version = '', input = process.stdin, outp
         if (built) {
           await driver.resolve();
           if (baseBuilt) {
-            await installApp(driver.udid, baseBuilt.app);
+            await (driver.install ? driver.install(baseBuilt.app) : installApp(driver.udid, baseBuilt.app));
             io.log('INFO', `installed ${a.baseRef} · crawling it as the baseline`);
             const base = await crawl({ driver, cfg: structuredClone(run), store, io, label: a.baseRef.replace(/[^\w.-]+/g, '-') });
             if (base.meta.status !== 'done') throw new Error(`the crawl of ${a.baseRef} did not finish · ${base.meta.error || ''}`);
             store.setBaseline(base.meta.id);
           }
-          await installApp(driver.udid, built.app);
+          await (driver.install ? driver.install(built.app) : installApp(driver.udid, built.app));
         }
         let atlas;
         let pair = null;
@@ -256,8 +258,10 @@ export function startMcp({ cfg, store, version = '', input = process.stdin, outp
   async function install(appPath, udid) {
     const app = path.resolve(appPath);
     if (!fs.existsSync(app)) throw new Error(`${app} not found · the .app from xcodebuild -sdk iphonesimulator (Build/Products/Debug-iphonesimulator)`);
-    const d = await driverFactory({ platform: 'ios-sim', udid }).resolve();
-    await exec('xcrun', ['simctl', 'install', d.udid, app]);
+    // a golden simulator: the build goes into it, so every copy made for a crawl has it
+    const g = await goldenOf(udid || (cfg.device.platform === 'ios-sim' ? cfg.device.udid : ''));
+    const d = g ? await installIntoGolden(g.udid, app) : await driverFactory({ platform: 'ios-sim', udid }).resolve();
+    if (!g) await exec('xcrun', ['simctl', 'install', d.udid, app]);
     let bundleId = '';
     try {
       bundleId = (await exec('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(app, 'Info.plist')])).stdout.trim();
