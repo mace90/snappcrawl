@@ -254,7 +254,9 @@ const pct = (r) => (r != null ? (r * 100).toFixed(2) + ' %' : '');
 function printReport(r) {
   const s = r.summary;
   t.title('diff', `${r.base.label || r.base.id} → ${r.head.label || r.head.id}`);
-  t.table([[t.green('same'), s.same], [t.yellow('changed'), s.changed], [t.cyan('new'), s.new], [t.red('broken'), s.bad], ...(s.skipped ? [[t.gray('one-time'), s.skipped]] : [])]);
+  const once = s.skipped - (s.notReached || 0);
+  t.table([[t.green('same'), s.same], [t.yellow('changed'), s.changed], [t.cyan('new'), s.new], [t.red('broken'), s.bad], ...(s.notReached ? [[t.gray('not reached'), s.notReached]] : []), ...(once ? [[t.gray('one-time'), once]] : [])]);
+  for (const x of r.launchCrashes?.head || []) say(`  ${t.red('crash on launch')}${x.after ? ` after tap ${x.after}` : ''}${x.reason ? t.gray(` · ${x.reason}${x.frame ? ` in ${x.frame}` : ''}`) : ''}${x.report ? `\n  ${t.gray(x.report)}` : ''}`);
   const rows = r.screens.filter((x) => x.status !== 'same').map((x) => [x.id, x.name, TONE[x.status](x.reason || STATUS[x.status]), pct(x.ratio), r.notes[x.id]?.summary ? t.gray(r.notes[x.id].summary) : '']);
   if (rows.length) {
     say();

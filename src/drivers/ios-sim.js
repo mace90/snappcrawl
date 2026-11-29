@@ -257,6 +257,58 @@ export class IosSimulator {
     await sh('xcrun', ['simctl', 'install', this.udid, appPath]);
   }
 
+  // The accessibility tree. A busy simulator (a CI machine, a copy just booted) sometimes does not
+  // answer within idb's 10 s ("did not answer … retry the read"): read again, up to three times,
+  // instead of ending the run.
+  async describe() {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.fast('describe', (c) => c.describeAll(), async () => parseJsonish(await sh('idb', ['ui', 'describe-all', '--udid', this.udid, '--json'])));
+      } catch (e) {
+        if (attempt >= 3 || !/did not answer|timed? ?out|retry the read/i.test(e.message)) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
+    }
+  }
+
+  // The crash report macOS wrote for this simulator since `since` (ms): its file, what happened
+  // and the topmost frame of the crashed thread. null when there is none (yet).
+  // macOS writes the report up to half a minute after the crash: waited for up to waitMs.
+  async crashReport(since, { waitMs = 40_000 } = {}) {
+    for (const until = Date.now() + waitMs; ; ) {
+      const r = this.findCrashReport(since);
+      if (r || Date.now() >= until || !(await this.crashedHere(since))) return r;
+      await new Promise((res) => setTimeout(res, 2000));
+    }
+  }
+
+  // the app is not running: worth waiting for its report
+  async crashedHere() {
+    return !(await this.isRunning().catch(() => false));
+  }
+
+  findCrashReport(since) {
+    const dir = path.join(process.env.HOME || '', 'Library/Logs/DiagnosticReports');
+    let files = [];
+    try {
+      files = fs.readdirSync(dir).filter((f) => f.endsWith('.ips')).map((f) => path.join(dir, f)).filter((f) => fs.statSync(f).mtimeMs >= since - 2000);
+    } catch {
+      return null;
+    }
+    for (const file of files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)) {
+      try {
+        const text = fs.readFileSync(file, 'utf8');
+        if (!text.includes(this.udid)) continue; // in its path (with escaped slashes) and its coalition
+        const body = JSON.parse(text.slice(text.indexOf('\n') + 1));
+        const t = (body.threads || []).find((x) => x.triggered);
+        const f = t?.frames?.find((x) => body.usedImages?.[x.imageIndex]?.name && !/^lib(objc|system|dispatch|swiftCore)/.test(body.usedImages[x.imageIndex].name)) || t?.frames?.[0];
+        const frame = f ? `${body.usedImages?.[f.imageIndex]?.name || '?'}${f.symbol ? ' ' + f.symbol : ''}` : '';
+        return { file, process: body.procName || '', reason: [body.exception?.type, body.exception?.signal].filter(Boolean).join(' ') || body.termination?.indicator || '', frame };
+      } catch {}
+    }
+    return null;
+  }
+
   // Bring the running app back to the front without restarting it.
   async activate() {
     await sh('xcrun', ['simctl', 'launch', this.udid, this.bundleId]);
@@ -268,7 +320,7 @@ export class IosSimulator {
   }
 
   async elements() {
-    const raw = await this.fast('describe', (c) => c.describeAll(), async () => parseJsonish(await sh('idb', ['ui', 'describe-all', '--udid', this.udid, '--json'])));
+    const raw = await this.describe();
     const els = (Array.isArray(raw) ? raw : [raw]).map(normalize).filter(Boolean);
     // iOS 26 (SwiftUI TabView): the tab bar is listed as one empty group, its tabs are missing.
     // The automation tree (what XCTest sees) has them: read it for the bar only.

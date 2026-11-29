@@ -49,6 +49,9 @@ const WIRE = { profile2: 'profile', news: 'home', splash: 'splash', login: 'logi
 //   changes: { screen: { label: { label, y, to } } }  a button renamed, moved, or leading elsewhere
 //   pin: { code, pad }         an app lock on every start: a number pad (pad: true, sends on the
 //                              last digit) or a secure field with "Weiter"; a wrong PIN is counted
+//   textList: true             the rows of the long list are plain text (StaticText, full width), like
+//                              the contacts list of iOS 26
+//   crashOnLaunch: [n …]       these launches (1 = the first) crash while the app starts
 //   writer: true               home has "Neuer Eintrag" and a "plus" button; each tap creates an entry
 //   picker: n                  settings has a row "Meine Karte, Keine" that opens a contact picker n reads
 //                              later (like Siri > "Meine Informationen"); the tree lists only the app
@@ -64,8 +67,10 @@ const sheetEls = () => [text('Neu: Watchlists', 300), text('Behalte deine Kurse 
 const consentEls = () => [text('Ihre Privatsphäre ist uns wichtig', 200), text('Wir verwenden Cookies, wenn Sie auf Alle akzeptieren tippen.', 260), btn('Alle akzeptieren', 600), btn('Alle ablehnen', 660), { ...btn('Datenschutzerklärung', 720, 'Link'), web: true }];
 
 export class FakeApp {
-  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false } = {}) {
-    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer });
+  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [] } = {}) {
+    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch });
+    this.launches = 0;
+    this.crashedAt = 0; // crashOnLaunch: when the last start crashed
     this.entries = 0; // writer: entries created by a tap on "Neuer Eintrag" or "plus"
     this.unit = 'Kilogramm';
     this.color = 'Blau';
@@ -109,6 +114,8 @@ export class FakeApp {
     return [{ bundleId: 'com.pulse.app', name: 'Pulse' }];
   }
   async launch() {
+    // crashOnLaunch: these launches (1 = the first) crash while the app starts
+    if (this.crashOnLaunch.includes(++this.launches)) return void Object.assign(this, { running: false, crashedAt: Date.now() });
     this.front = 'app';
     // restore: like iOS Settings, a logged-in app reopens on the screen it was left on
     const keep = this.restore && this.running && this.loggedIn && this.stack.length > 2;
@@ -131,6 +138,10 @@ export class FakeApp {
   }
   async activate() {
     this.front = 'app';
+  }
+  // like the simulator driver: the crash report written since `since`
+  async crashReport(since) {
+    return this.crashedAt && this.crashedAt >= since ? { file: '/tmp/Pulse-crash.ips', reason: 'EXC_BAD_ACCESS SIGSEGV', frame: 'SwiftData' } : null;
   }
   // like the simulator driver: data and permissions gone, the app starts like the first time
   async resetData() {
@@ -329,7 +340,7 @@ export class FakeApp {
     const out = [];
     for (let i = 0; i < this.long; i++) {
       const y = 120 + i * 50 - this.offset;
-      if (y + 44 > 100 && y < 818) out.push(this.prefs && i === this.long - 1 ? { ...btn('Ton am Ende', y, 'CheckBox'), h: 44, value: this.endSound ? '1' : '0' } : { ...btn(`Übung ${String.fromCharCode(65 + i)}`, y, 'Cell'), h: 44 });
+      if (y + 44 > 100 && y < 818) out.push(this.prefs && i === this.long - 1 ? { ...btn('Ton am Ende', y, 'CheckBox'), h: 44, value: this.endSound ? '1' : '0' } : { ...btn(`Übung ${String.fromCharCode(65 + i)}`, y, this.textList ? 'StaticText' : 'Cell'), h: 44, ...(this.textList ? { x: 2, w: W - 4 } : {}) });
     }
     return out;
   }

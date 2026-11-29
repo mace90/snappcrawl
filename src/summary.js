@@ -8,7 +8,8 @@ import { decisionOf, hintLines, needsReview, reviewState } from './report.js';
 // verdict:  passed   nothing open (no changes, or all approved)
 //           changes  changed or new screens wait for a decision (not necessarily bugs)
 //           broken   a new crash or an unreachable screen that is not approved (a crash the
-//                    baseline had too is listed with known: true, but is no reason for broken)
+//                    baseline had too is listed with known: true, but is no reason for broken),
+//                    or the app crashed while it started (launchCrashes, with the crash report)
 //           failed   a change was rejected
 // The CLI exit codes follow it: 0 passed, 1 broken or failed, 2 changes.
 export const EXIT = { passed: 0, broken: 1, failed: 1, changes: 2, input: 3, setup: 4 };
@@ -18,7 +19,8 @@ export function summarize(report, store) {
   const changes = report.screens.filter(needsReview);
   const open = (s) => decisionOf(report, s) === 'open';
   // a crash the baseline had too is listed (known: true) but did not come with this change
-  const broken = changes.some((s) => s.status === 'bad' && open(s) && !s.known);
+  const launch = (report.launchCrashes?.head || []).map((x) => ({ after: x.after || '', ...(x.reason ? { reason: x.reason } : {}), ...(x.frame ? { frame: x.frame } : {}), ...(x.report ? { report: x.report } : {}) }));
+  const broken = changes.some((s) => s.status === 'bad' && open(s) && !s.known) || launch.length > 0;
   const known = changes.filter((s) => s.known && open(s)).length;
   const verdict = state.rejected ? 'failed' : broken ? 'broken' : state.open > known ? 'changes' : 'passed';
   const file = (rel) => (rel ? path.join(store.root, rel) : null);
@@ -45,8 +47,11 @@ export function summarize(report, store) {
     app: report.app,
     base: { run: report.base.id, label: report.base.label || '' },
     head: { run: report.head.id, label: report.head.label || '' },
-    counts: { screens: sum.screens, same: sum.same, changed: sum.changed, new: sum.new, broken: sum.bad, oneTime: sum.skipped },
+    counts: { screens: sum.screens, same: sum.same, changed: sum.changed, new: sum.new, broken: sum.bad, notReached: sum.notReached || 0, oneTime: sum.skipped - (sum.notReached || 0) },
     review: { open: state.open, approved: state.approved, rejected: state.rejected },
+    ...(launch.length ? { launchCrashes: launch } : {}),
+    ...(report.headFailed ? { runEndedEarly: report.headFailed } : {}),
+    ...(report.nothingToTap ? { coverage: report.nothingToTap === 'inner' ? 'start screen only: the app opened on an inner screen it remembered' : 'start screen only: nothing on it the crawler could tap' } : {}),
     screens,
     next: nextSteps(verdict, screens, report),
   };
@@ -54,6 +59,16 @@ export function summarize(report, store) {
 
 function nextSteps(verdict, screens, report) {
   const pair = `${report.base.id} ${report.head.id}`;
+  const launch = report.launchCrashes?.head || [];
+  const first = [];
+  if (launch.length) first.push(`The app crashed ${launch.length === 1 ? 'once' : `${launch.length} times`} while starting${launch[0].after ? ` (first after tap ${launch[0].after})` : ''}: a bug in the app, often only now and then. ${launch[0].report ? `Crash report: ${launch[0].report}` : 'No crash report was found.'}`);
+  if (report.nothingToTap === 'inner') first.push('Only the start screen was checked: the app opened on an inner screen it remembered (only a way back on it). A pass says little about the rest of the app. Bring the app to its start screen once (golden simulator: snappcrawl golden open, then close), then check again.');
+  else if (report.nothingToTap) first.push('Only the start screen was checked: nothing on it can be tapped by a crawler (its controls are not visible to accessibility). A pass says little about the rest of the app. Give the controls accessibility labels and button traits, then crawl again.');
+  if (report.summary?.notReached) first.push(`${report.summary.notReached} screen${report.summary.notReached === 1 ? ' was' : 's were'} not reached by one of the runs (limit, or the run ended early): not a change of the app. A higher --max-screens or --minutes reaches them.`);
+  return [...first, ...nextStepsOf(verdict, screens, report, pair)];
+}
+
+function nextStepsOf(verdict, screens, report, pair) {
   if (verdict === 'passed') return [screens.some((s) => s.known) ? 'Nothing new: the app looks and navigates as in the baseline (its known crashes included).' : 'Nothing to do. The app looks and navigates as in the baseline.'];
   const out = [];
   if (screens.some((s) => s.known && s.decision === 'open')) out.push('Crashes marked known were in the baseline too: not caused by this change, but still bugs worth a ticket.');
@@ -71,7 +86,8 @@ function nextSteps(verdict, screens, report) {
 export function summaryMarkdown(r) {
   const icon = { passed: 'passed', changes: 'changes to review', broken: 'broken', failed: 'failed' }[r.verdict];
   const c = r.counts;
-  const lines = [`### snappcrawl · ${r.app} · ${icon}`, '', `${r.base.label || r.base.run} → ${r.head.label || r.head.run} · ${c.screens} screens · ${c.same} same · ${c.changed} changed · ${c.new} new · ${c.broken} broken`, ''];
+  const lines = [`### snappcrawl · ${r.app} · ${icon}`, '', `${r.base.label || r.base.run} → ${r.head.label || r.head.run} · ${c.screens} screens · ${c.same} same · ${c.changed} changed · ${c.new} new · ${c.broken} broken${c.notReached ? ` · ${c.notReached} not reached` : ''}`, ''];
+  for (const x of r.launchCrashes || []) lines.push(`**Crash on launch**${x.after ? ` after tap ${x.after}` : ''}${x.reason ? ` · ${x.reason}` : ''}${x.frame ? ` in ${x.frame}` : ''}${x.report ? ` · \`${x.report}\`` : ''}`, '');
   if (r.screens.length) {
     lines.push('| screen | status | pixels | decision | what changed |', '|---|---|---|---|---|');
     for (const s of r.screens) {

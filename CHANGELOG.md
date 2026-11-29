@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Honest results
+- Crash while the app starts: noted as a crash on launch with what was tapped before and the crash report (`meta.launchCrashes`, log `app.crash on launch … · EXC_BAD_ACCESS SIGSEGV in SwiftData · …ips`), and the app is started again; after three failed starts in a row the run stops. A check with one is `broken`, the JSON has `launchCrashes`. Crashes after a tap get their crash report too. Found with Solace, which the run gave up on with "did not come to the front".
+- *Not reached* instead of new or broken: screens the new run did not get to because it ended early, and screens beyond what the baseline tapped before it stopped. A screen is new only when the baseline tapped the same button and got elsewhere. `counts.notReached` in the JSON, a line in the terminal report.
+- Nothing to tap on the start screen (controls drawn without accessibility, like an image of a click wheel): a warning in the log and `coverage` in the check result, instead of a quiet pass.
+- A read the simulator's accessibility service does not answer in time ("did not answer within the query's 10.0s timeout · retry the read", seen on a CI machine) is read again, up to three times, instead of ending the run.
+- Lists whose rows are plain text (iOS 26 Contacts: full width, a row's height, two or more of the same size) are tapped like cells; before, Contacts had no actions at all.
+
 ### The same start for every run
 - Golden simulator: `snappcrawl golden create <simulator>` copies a simulator you set up to *snappcrawl golden …* and makes it the default device. Every crawl on it runs on a fresh copy (clone about 8 s, boot about 45 s) that is deleted afterwards, so nothing a run changes reaches the next one. `golden open` / `close` to change it, `golden install <App.app>`, `golden rm`. Builds from `--build`, MCP `check` and `--reinstall` go into the copy. Copies of killed crawls are deleted by the next crawl.
 - Test mode (`crawl.mode: "test"`, the default): buttons that create, send, share or delete (*Neue …, Hinzufügen, Senden, Löschen, Zurücksetzen*, `plus`, `trash` …, as whole words) are not tapped; the log and the screen's `left` list them. `--explore` (`crawl.mode: "explore"`, UI mode, MCP `explore`) taps them for a full map. A run stores its mode, a check takes the baseline's. Found with Reminders: a run tapped "Neue Erinnerung für Heute" and left a reminder behind.

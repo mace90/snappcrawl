@@ -124,6 +124,17 @@ const tabKey = (a) => `tab:${a.id || norm(a.label) || Math.round(a.x)}`;
 // best on a copy of a golden simulator.
 export const WRITES = /(^|[\s,(„"'])(neue?[rsnm]?|new|hinzufügen|add|erstellen|create|anlegen|verfassen|compose|senden|send|abschicken|teilen|share|posten|veröffentlichen|publish|hochladen|upload|löschen|delete|entfernen|remove|zurücksetzen|reset|speichern|save|abonnieren|subscribe)(?=$|[\s,.…:)“"'])/i;
 export const WRITE_SYMBOLS = /^(plus|plus\.circle(\.fill)?|plus\.app(\.fill)?|square\.and\.pencil|square\.and\.arrow\.up|trash(\.fill|\.circle(\.fill)?)?|paperplane(\.fill)?|arrow\.up\.circle\.fill|minus\.circle(\.fill)?|\+)$/i;
+// Lists whose rows are plain text (SwiftUI, iOS 26 Contacts: "John Appleseed" as StaticText,
+// 384 × 60 pt): full width, a row's height, a short label, at least two of the same size. A
+// footer or a paragraph is narrower, taller or longer.
+export function textRows(els, size) {
+  const cand = els.filter((e) => /^statictext$/i.test(e.type) && e.label && e.label.length <= 60 && e.x <= 8 && e.w >= size.w * 0.9 && e.h >= 40 && e.h <= 100);
+  const key = (e) => `${Math.round(e.w)}:${Math.round(e.h)}`;
+  const n = new Map();
+  for (const e of cand) n.set(key(e), (n.get(key(e)) || 0) + 1);
+  return new Set(cand.filter((e) => n.get(key(e)) >= 2));
+}
+
 export const writes = (e) => WRITES.test(e.label || '') || WRITE_SYMBOLS.test(e.label || '') || WRITE_SYMBOLS.test(e.id || '');
 
 function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPerList = 0, explore = false } = {}) {
@@ -135,8 +146,9 @@ function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPe
   const bars = els.filter(barOf);
   const lists = els.filter((e) => LISTS.test(e.type)).sort((a, b) => a.w * a.h - b.w * b.h); // innermost first
   const wanted = prefer.map((p) => String(p).trim().toLowerCase()).filter(Boolean);
+  const rows = textRows(els, size);
   for (const e of els) {
-    if (!TAPPABLE.test(e.type) || !e.enabled || e.w < 8 || e.h < 8) continue;
+    if (!(TAPPABLE.test(e.type) || rows.has(e)) || !e.enabled || e.w < 8 || e.h < 8) continue;
     const c = center(e);
     if (c.x < 0 || c.y < 0 || c.x > size.w || c.y > size.h) continue;
     if (webLinks !== 'tap' && isWebLink(e)) {
@@ -161,7 +173,7 @@ function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPe
     const nav = tab || !!bar || MENU.test(e.label) || MENU_ID.test(e.id);
     const text = `${e.label} ${e.id}`.toLowerCase();
     const rank = wanted.findIndex((w) => text.includes(w));
-    const cell = /^cell$/i.test(e.type) || !!e.cell;
+    const cell = /^cell$/i.test(e.type) || !!e.cell || rows.has(e);
     const tier = rank >= 0 ? 'prefer' : nav ? 'nav' : cell || /^link$/i.test(e.type) ? 'item' : 'button';
     const list = cell && tier === 'item' ? (() => {
       const i = lists.findIndex((l) => l !== e && inside(c, l));
@@ -571,7 +583,27 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   // shows what was in front before (another app, or the home screen, whose label is empty), on a
   // cold start for several seconds; taken for the app's first screen, every tap after it would
   // look like a crash. Later launches wait for the app's own label.
+  // An app that crashes while it starts (a fault in its startup, often only now and then) is
+  // noted as a crash on launch, with the crash report when there is one, and started again: a
+  // run is not lost to it. After three failed starts in a row the run stops.
+  const launchCrashes = (atlas.meta.launchCrashes = []);
+  let lastTap = ''; // '"Einstellungen" on s000': what came before a crash on launch
   async function launchApp() {
+    for (let attempt = 1; ; attempt++) {
+      const t0 = Date.now();
+      try {
+        return await launchOnce();
+      } catch (e) {
+        if (!e.notInFront || attempt >= 3) throw e;
+        const running = await (driver.appState ? driver.appState().then((x) => Number(x) >= 2) : driver.isRunning()).catch(() => true);
+        const report = await driver.crashReport?.(t0).catch(() => null);
+        if (running && !report) throw e; // started, but something else is in front: not a crash
+        launchCrashes.push({ after: lastTap, at: new Date().toISOString(), ...(report ? { report: report.file, reason: report.reason, frame: report.frame } : {}) });
+        log('ERROR', `app.crash on launch${lastTap ? ` (after tap ${lastTap})` : ''}${report ? ` · ${report.reason}${report.frame ? ` in ${report.frame}` : ''} · ${report.file}` : ''} · starting it again (${attempt + 1}/3)`);
+      }
+    }
+  }
+  async function launchOnce() {
     const before = c.launchMs ? appLabel((await observe()).els) : '';
     // the app itself in front before: the same label afterwards is the app, started again
     const itself = c.launchMs && !rootApp && before && (await driver.isRunning?.().catch(() => false));
@@ -579,7 +611,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     await sleep(c.launchMs);
     if (!c.launchMs) return;
     const inFront = (l) => (rootApp ? l === rootApp : !!l && (l !== before || itself || l === atlas.meta.appName));
-    const wait = Math.max(15_000, c.launchMs * 6);
+    const wait = c.launchTimeoutMs || Math.max(15_000, c.launchMs * 6);
     const until = Date.now() + wait;
     let label = appLabel((await observe()).els);
     if (!inFront(label)) log('INFO', `waiting for ${atlas.meta.appName || cfg.app.bundleId} to come to the front (${label || 'home screen'} still showing)`);
@@ -587,7 +619,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       await sleep(500);
       label = appLabel((await observe()).els);
     }
-    if (!inFront(label)) throw new Error(`${atlas.meta.appName || cfg.app.bundleId} did not come to the front within ${Math.round(wait / 1000)} s after the launch (${label || 'the home screen'} is showing) · does it start when you open it by hand in this simulator?`);
+    if (!inFront(label)) throw Object.assign(new Error(`${atlas.meta.appName || cfg.app.bundleId} did not come to the front within ${Math.round(wait / 1000)} s after the launch (${label || 'the home screen'} is showing) · does it start when you open it by hand in this simulator?`), { notInFront: true });
   }
 
   // One launch: tap through what is in the way until the app's own screens (a tab bar, a
@@ -671,6 +703,14 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     let o = await ensureAuth(await observeSettled());
     const hit = (x) => targets.some((t) => is(x, t));
     if (hit(o)) return o;
+    // just after a start the tree can still hold parts of the screen the app was on before
+    // (Contacts: two elements of the contact it showed): once more after a moment, before taking
+    // it for another screen and going back from it
+    if (!known(o)) {
+      await settle();
+      o = await ensureAuth(await observeSettled());
+      if (hit(o)) return o;
+    }
     // Apps that remember where they were (iOS Settings) open on that screen again: a screen
     // with a back button. Back to the path, rather than taking it for a new launch screen
     // (an intro shown once ends on a screen without a back button).
@@ -1198,6 +1238,16 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     root = await register(first, 0, [], null, null, matchBase(first, [], null, null));
     entry = root;
     if (root.consent && !root.actions.length) warn(`the start screen asks for a cookie or privacy decision · not decided automatically. Decide once on the device, or crawl with --prepare`);
+    // nothing on it a crawler can tap: drawn controls without accessibility (an image of a
+    // click wheel), or a list the tree does not show as one. Such a check only compares this one
+    // screen, which it says, instead of passing quietly.
+    else if (!root.actions.length && !root.left?.length) {
+      // only a back button: the app opened on an inner screen it remembered (Calendar on an event)
+      const inner = first.els.some((e) => /button/i.test(e.type) && isBack(e));
+      atlas.meta.nothingToTap = inner ? 'inner' : 'drawn';
+      if (inner) warn(`the app opened on an inner screen ("${clip(root.name, 40)}", only a way back) · it remembers where it was, so the run only covers this screen. Bring the app to its start screen once (on a golden simulator: snappcrawl golden open, then close)`);
+      else warn(`nothing to tap on the start screen (${first.els.length} elements, no button, cell or link) · its controls are not visible to accessibility, so the run only covers this screen. Give them accessibility labels and traits (.accessibilityLabel, .accessibilityAddTraits(.isButton))`);
+    }
     // Level by level (breadth-first). Within a level, screens reached through navigation are
     // explored before those reached through buttons, and those before list items.
     const queue = [root];
@@ -1284,6 +1334,8 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
           }
           const p = locate(at.els, act);
           log('STEP', `tap "${clip(act.label || act.type, 60)}" on ${s.id}`);
+          lastTap = `"${clip(act.label || act.type, 50)}" on ${s.id}`;
+          const tapAt = Date.now();
           if (act.tab) tabs.set(tabKey(act), null);
           event('tap', { screen: s.id, x: p.x, y: p.y, size: s.size });
           await driver.tap(p.x, p.y);
@@ -1310,7 +1362,9 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
               event('screen', { id: cs.id, name: cs.name, depth: cs.depth, crash: true });
             }
             addEdge(s, cs, act);
-            log('ERROR', `app.crash after tap "${clip(act.label || act.type, 60)}" on ${s.id}`);
+            const report = await driver.crashReport?.(tapAt).catch(() => null);
+            if (report) Object.assign(cs, { report: report.file, reason: report.reason, frame: report.frame });
+            log('ERROR', `app.crash after tap "${clip(act.label || act.type, 60)}" on ${s.id}${report ? ` · ${report.reason}${report.frame ? ` in ${report.frame}` : ''} · ${report.file}` : ''}`);
             save();
             continue;
           }
@@ -1423,7 +1477,8 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   const once = atlas.screens.filter((s) => s.oneTime).length;
   if (once && atlas.meta.intro === 'keep') log('INFO', `${once} one-time screen${once === 1 ? '' : 's'} (app intro) · a later run will not see ${once === 1 ? 'it' : 'them'} · --intro fresh shows the intro in every run, --intro skip leaves it out`);
   const crashes = atlas.screens.filter((s) => s.crash).length;
-  if (atlas.meta.status === 'done') log('DONE', `crawl.done ${atlas.screens.length - crashes} screens · ${atlas.edges.length} transitions · ${crashes} crashes · run ${runId}`);
+  const onLaunch = atlas.meta.launchCrashes.length;
+  if (atlas.meta.status === 'done') log('DONE', `crawl.done ${atlas.screens.length - crashes} screens · ${atlas.edges.length} transitions · ${crashes} crashes${onLaunch ? ` · ${onLaunch} on launch` : ''} · run ${runId}`);
   event('done', { id: runId, status: atlas.meta.status });
   return atlas;
 }
