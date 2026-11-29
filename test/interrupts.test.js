@@ -198,6 +198,8 @@ test('screen names: navigation bar → selected tab → large text → action; w
   assert.equal(nameOf([ad, small], size, 'DAX'), 'DAX', 'web text never names a screen; small text loses to the action');
   assert.equal(nameOf([ad], size, null), 'Start');
   assert.equal(nameOf([el('StaticText', 'Profil', { header: true, y: 200, h: 16 }), title], size, null), 'Profil', 'a header trait wins over size');
+  // iOS 26: a heading below a large icon with a badge ("BETA"), lower than a quarter of the screen
+  assert.equal(nameOf([el('StaticText', 'BETA', { y: 194, h: 20 }), el('Heading', 'Apple Intelligence & Siri', { y: 224, h: 26 })], size, null), 'Apple Intelligence & Siri');
 
   const seen = new Map();
   assert.deepEqual(['Profil', 'Kurse', 'Profil', 'Profil'].map((n) => uniqueName(seen, n)), ['Profil', 'Kurse', 'Profil (2)', 'Profil (3)']);

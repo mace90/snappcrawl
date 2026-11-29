@@ -86,7 +86,7 @@ export const EDGE = 48;
 // ended + keepEnd: the list ended there (nothing moved any more): its last rows, in the edge,
 // are added from the last page. Only without anything floating at the bottom: iOS 26 shrinks and
 // grows a floating search field while scrolling, so that strip would differ from run to run.
-export function stitch(pages, { scale, bottom, out, limit = Infinity, overlays = [], edge = EDGE, ended = false, keepEnd = true }) {
+export function stitch(pages, { scale, bottom, out, limit = Infinity, overlays = [], edge = EDGE, ended = false, keepEnd = true, plainEnd = false }) {
   const imgs = pages.map((p) => PNG.sync.read(fs.readFileSync(p.file)));
   const w = imgs[0].width;
   if (imgs.some((i) => i.width !== w || i.height !== imgs[0].height)) return false;
@@ -112,6 +112,14 @@ export function stitch(pages, { scale, bottom, out, limit = Infinity, overlays =
   }
   // the bottom bar from the first page: bars are translucent, and behind them is what the first
   // page shows in every run, not wherever the last swipe happened to stop
+  // plainEnd: no bar there, only the home indicator over the first page's rows: those rows would
+  // repeat at the end of the picture, so each is filled with its own colour at the left edge
+  if (plainEnd) {
+    for (let y = bar; y < h; y++) {
+      const left = y * w * 4;
+      for (let x = 1; x < w; x++) imgs[0].data.copy(imgs[0].data, left + x * 4, left, left + 4);
+    }
+  }
   strips.push([imgs[0], bar, h]);
   // what stays put shows once, on the first page: painted over in the strips of the others
   for (const r of overlays) {

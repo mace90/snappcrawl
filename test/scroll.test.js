@@ -107,3 +107,53 @@ test('scroll: a long list is crawled page by page; a row only below the fold is 
   assert.equal(s.status, 'changed');
   assert.deepEqual(s.texts.added, ['Übung U']);
 });
+
+test('scroll: a row further down that opens nothing leaves the list where it is · back to the top, no second list', async () => {
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'snappcrawl-'))).ensure();
+  const app = new FakeApp({ long: 20, dead: 'Übung S' });
+  const { atlas } = await run(store, app);
+  assert.equal(atlas.meta.status, 'done');
+  assert.equal(atlas.screens.filter((s) => /^Alle Übungen/.test(s.name)).length, 1);
+  assert.ok(atlas.screens.some((s) => s.name === 'Geheim'), 'row R after S still reached');
+});
+
+test('scroll: without a bar at the bottom, the end of the tall picture is plain, not rows of the first page again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stitch-'));
+  const page = (offset, file) => {
+    const p = new PNG({ width: 10, height: 100 });
+    // the background at x 0, content (its row value) right of it
+    for (let y = 0; y < 100; y++) for (let x = 0; x < 10; x++) p.data.set(x === 0 ? [7, 7, 7, 255] : [y + offset, 0, 0, 255], (y * 10 + x) * 4);
+    fs.writeFileSync(path.join(dir, file), PNG.sync.write(p));
+    return { file: path.join(dir, file), offset };
+  };
+  const pages = [page(0, 'a.png'), page(60, 'b.png')];
+  stitch(pages, { scale: 1, bottom: 90, out: path.join(dir, 'p.png'), edge: 0, plainEnd: true });
+  const all = PNG.sync.read(fs.readFileSync(path.join(dir, 'p.png')));
+  for (let y = all.height - 10; y < all.height; y++) assert.equal(all.data[(y * 10 + 5) * 4], 7, `row ${y} is plain`);
+  assert.equal(all.data[(149 * 10 + 5) * 4], 149, 'the content before it as it was');
+});
+
+test('dialog: an alert over another screen is compared alone, not the screen behind it', async () => {
+  const { dialogOf } = await import('../src/crawler.js');
+  const { comparePng } = await import('../src/diff.js');
+  const size = { w: 402, h: 874 };
+  const app = el('Application', 'Einstellungen', 0, { w: 402, h: 874 });
+  const alert = [app, el('StaticText', 'Durch das Zurücksetzen …', 388, { x: 71, w: 260, h: 64 }), el('Button', 'Abbrechen', 472, { x: 57, w: 140, h: 48 }), el('Button', 'Zurücksetzen', 472, { x: 205, w: 140, h: 48 })];
+  assert.deepEqual(dialogOf(alert, size), [{ x: 71, y: 394, w: 260, h: 51 }, { x: 92, y: 477, w: 70, h: 38 }, { x: 240, y: 477, w: 70, h: 38 }]);
+  const back = el('Button', 'Zurück', 62, { x: 16, w: 44, h: 44, back: true });
+  assert.equal(dialogOf([app, back, el('Button', 'Weiter', 400)], size), null, 'a screen of its own (with a back button)');
+  assert.equal(dialogOf([app, el('Button', 'Start', 300, { h: 400 })], size), null, 'too large for a dialog');
+
+  // two pictures that differ only outside the dialog
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'focus-'));
+  const pic = (file, shade) => {
+    const p = new PNG({ width: 402, height: 874 });
+    for (let y = 0; y < 874; y++) for (let x = 0; x < 402; x++) p.data.set(y >= 364 && y < 544 && x >= 33 && x < 369 ? [250, 250, 250, 255] : [shade, shade, shade, 255], (y * 402 + x) * 4);
+    fs.writeFileSync(path.join(dir, file), PNG.sync.write(p));
+    return path.join(dir, file);
+  };
+  const a = pic('a.png', 100);
+  const b = pic('b.png', 160);
+  assert.ok(comparePng(a, b, path.join(dir, 'd.png'), { points: 402 }).ratio > 0.5);
+  assert.equal(comparePng(a, b, path.join(dir, 'd.png'), { points: 402, focus: dialogOf(alert, size) }).ratio, 0);
+});

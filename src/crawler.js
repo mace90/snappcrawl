@@ -54,7 +54,7 @@ export function nameOf(els, size, via) {
   const nav = own.find((e) => /navigationbar/i.test(e.type) && (e.label || e.id));
   if (nav) return clip(nav.label || nav.id);
   // iOS 26 lists a SwiftUI navigation title as a heading, not inside a navigation bar
-  const heading = own.find((e) => /^heading$/i.test(e.type) && !e.tab && e.label.length > 1 && e.label.length <= 40 && e.y < size.h * 0.25);
+  const heading = own.find((e) => /^heading$/i.test(e.type) && !e.tab && e.label.length > 1 && e.label.length <= 40 && e.y < size.h * 0.35);
   if (heading) return clip(heading.label);
   const tab = own.find((e) => e.tab && e.selected && e.label);
   if (tab) return clip(tab.label);
@@ -65,6 +65,26 @@ export function nameOf(els, size, via) {
   if (big) return clip(big.label);
   if (via) return clip(via);
   return texts[0] ? clip(texts[0].label) : 'Start';
+}
+
+// A dialog over another screen (an alert, a small sheet): iOS lists only the dialog's elements,
+// not the screen dimmed behind it. The parts to compare (frames in points), or null. Compared alone, so
+// the screen behind it in whatever scroll position does not count.
+export function dialogOf(els, size) {
+  const own = els.filter((e) => !/^(application|window)$/i.test(e.type) && e.w > 0 && e.h > 0 && !(e.w >= size.w * 0.95 && e.h >= size.h * 0.9));
+  if (!own.length || !own.some((e) => /^button$/i.test(e.type))) return null;
+  if (own.some((e) => e.tab || e.bar || e.back || /^(navigationbar|tabbar|toolbar)$/i.test(e.type))) return null; // a back button lies at the top: see below
+  const x0 = Math.min(...own.map((e) => e.x));
+  const y0 = Math.min(...own.map((e) => e.y));
+  const x1 = Math.max(...own.map((e) => e.x + e.w));
+  const y1 = Math.max(...own.map((e) => e.y + e.h));
+  if (y0 < size.h * 0.15 || (x1 - x0) * (y1 - y0) > size.w * size.h * 0.4) return null;
+  // iOS 26 dialogs are glass: what is behind shines through around the texts and at the edges of
+  // the buttons. Compared: the texts, and the middle of each button (its label).
+  return own.map((e) => {
+    const k = /^button$/i.test(e.type) ? 0.25 : 0;
+    return { x: Math.round(e.x + e.w * k), y: Math.round(e.y + e.h * 0.1), w: Math.round(e.w * (1 - 2 * k)), h: Math.round(e.h * 0.8) };
+  });
 }
 
 // "Profil", "Profil (2)", "Profil (3)" within one run.
@@ -753,14 +773,23 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     let offset = 0;
     for (let p = 1; p <= SCROLL * 3 && offset < reach; p++) {
       await swipeUp(size);
-      const n = await observeSettled();
+      let n = await observeSettled();
       if (appLabel(n.els) !== appLabel(o.els)) break; // the swipe left the screen (a sheet closed)
       if (p === 1) {
         const top = floatingTop(o.els, n.els, size);
         if (top) pages.bottom = Math.min(contentBottom(o.els, size), top);
         pages.overlays = fixedOverlays(o.els, n.els).filter((r) => !top || r.y < top);
       }
-      const moved = shiftBetween(prev.els, n.els);
+      let moved = shiftBetween(prev.els, n.els);
+      if (moved == null && p === 1) {
+        // the first read may still have held parts of the screen before (a push animating in):
+        // nothing in common with it says nothing; back up and measure from a fresh read
+        await swipeDown(size);
+        prev = await observeSettled();
+        await swipeUp(size);
+        n = await observeSettled();
+        moved = shiftBetween(prev.els, n.els);
+      }
       if (moved == null) break; // too far to join
       if (moved < 4) {
         pages.ended = true; // the end of the content
@@ -785,7 +814,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       // something at the bottom that is not content (a search field, a toolbar): it changes while
       // scrolling, so nothing of the lower pages near it is used
       const busy = !!pages.bottom || o.els.some((e) => /^(searchfield|textfield|toolbar)$/i.test(e.type) && e.y + e.h / 2 > size.h * 0.75);
-      const ok = stitch([{ file: shot, offset: 0 }, ...pages], { scale, bottom, out: shot, limit: bottom + reach, overlays: pages.overlays || [], ended: !!pages.ended, keepEnd: !busy });
+      const ok = stitch([{ file: shot, offset: 0 }, ...pages], { scale, bottom, out: shot, limit: bottom + reach, overlays: pages.overlays || [], ended: !!pages.ended, keepEnd: !busy, plainEnd: !pages.bottom && contentBottom(o.els, size) === size.h - 34 });
       pages.calm = bottom - EDGE; // on the lower pages, only what lies above this line counts
       pages.endsCalm = !!pages.ended && !busy; // except on the last one at the end of a list without a floating bar
       pages.limit = bottom + reach; // the content ends here (points), for actions and texts too
@@ -793,6 +822,18 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     }
     for (const p of pages) fs.rmSync(p.file, { force: true });
     return pages;
+  }
+  // Back to the top of a screen that is shown scrolled down (iOS keeps a list's place): swipe down
+  // until nothing moves any more.
+  async function toTop(o, size) {
+    for (let i = 0; i < SCROLL * 3 + 2; i++) {
+      await swipeDown(size);
+      const n = await observeSettled();
+      const d = shiftBetween(o.els, n.els);
+      o = n;
+      if (d == null || d > -4) break;
+    }
+    return o;
   }
   const pngScale = async (file, size) => {
     const b = fs.readFileSync(file);
@@ -816,7 +857,9 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     if (!SCROLL || !s) return o;
     const size = s.size || screenSize(o.els);
     const top = size.h * 0.12;
-    const bottom = () => Math.min(s.bottom || Infinity, contentBottom(o.els, size)) - 8;
+    // a search or text field floating over the bottom of the list covers what lies under it
+    const field = () => Math.min(Infinity, ...o.els.filter((e) => /^(searchfield|textfield)$/i.test(e.type) && e.y > size.h * 0.6).map((e) => e.y));
+    const bottom = () => Math.min(s.bottom || Infinity, field(), contentBottom(o.els, size)) - 8;
     for (let i = 0; i < ((s.pages?.length || 0) + 1) * 2; i++) {
       const e = findEl(o.els, a);
       const y = e && e.y + e.h / 2;
@@ -839,6 +882,11 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     const file = `screens/${id}.png`;
     const shot = path.join(dir, file);
     await steadyShot(shot, size);
+    // read once more now that the picture is steady: a read just after a tap can still hold parts
+    // of the screen before (its texts, its search bar), which would end up in this screen's texts
+    // and in where its tall picture ends
+    const now = await observe();
+    if (now.fp !== o.fp && now.els.length && appLabel(now.els) === appLabel(o.els)) o = { ...o, els: now.els, fp: now.fp, sig: now.sig };
     // crawl.scroll: the pages below, their actions and texts, one tall picture
     const pages = SCROLL && !isConsent(o.els) && mayScroll(o.els, size) ? await scrollPages(o, size, shot) : [];
     const consent = isConsent(o.els);
@@ -876,6 +924,8 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       }
     }
     const s = { id, name: uniqueName(names, nameOf(o.els, size, via)), fp: o.fp, sig: o.sig, depth, path: pathRefs, parent, screenshot: file, elements: o.els.length, size, actions, blocked, texts };
+    const focus = dialogOf(o.els, size);
+    if (focus && !pages.length) s.focus = focus;
     if (pages.length) s.pages = pages.map((p) => ({ offset: Math.round(p.offset), fp: p.fp, sig: p.sig }));
     if (pages.bottom) s.bottom = Math.round(pages.bottom); // where a floating bar covers the content
     if (base) {
@@ -1148,6 +1198,12 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
         }
 
         n = await ensureAuth(n);
+        // a tap further down that left the screen as it was, only scrolled (a link that opens
+        // nothing here): back to the top, where it is recognized; never on what only looks a
+        // little alike (a sheet would close with the swipe)
+        if (at !== o && !is(n, s) && score(n, s) >= threshold * 0.6) {
+          n = await toTop(n, s.size || screenSize(n.els));
+        }
         // the baseline went somewhere else with this tap: once more, after a fresh start
         const exp = expected(s, act);
         const hitsExp = (x) => {
