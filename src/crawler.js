@@ -273,6 +273,8 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   // a screen scrolled down (crawl.scroll) is still that screen: its pages count too
   const score = (o, s) => (!s || s.crash ? 0 : o.fp === s.fp || s.pages?.some((p) => p.fp === o.fp) ? 1 : Math.max(similarity(o.sig, s.sig), ...(s.pages || []).map((p) => similarity(o.sig, p.sig))));
   const is = (o, s) => score(o, s) >= threshold;
+  // a read (or a kept screen) with nothing in it but the app element itself
+  const bare = (x) => (Array.isArray(x.els) ? !x.els.some((e) => !/^application$/i.test(e.type)) : x.elements <= 1);
   function known(o) {
     const exact = byFp.get(o.fp);
     if (exact && !exact.crash) return exact;
@@ -1027,6 +1029,82 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   // screens from the entry point to s). Else relaunch and replay the path from the deepest
   // screen of it that is showing; a failed replay is retried once from a fresh start.
   // fresh: always restart (a second try of a tap that led elsewhere).
+  /* ---------- keeping settings as they were (crawl.keepSettings) ----------
+   * The crawl taps nearly everything, but it should map the app, not change it: a run that
+   * leaves a switch flipped or another language chosen changes what the next run finds.
+   * After each tap: a switch that changed is tapped back; on a choice screen (reached through
+   * "Sprache, Deutsch"), the row it was reached through is read again and, when its value
+   * changed, the old value is chosen again. What cannot be set back is reported. */
+  const SWITCH = /^(switch|checkbox|toggle)$/i;
+  const settings = (atlas.meta.settings = []);
+  // a row's setting: its label and value, or "Label, Value" in the label alone
+  const settingOf = (e) => {
+    if (e.value && e.label) return { key: e.label, value: String(e.value) };
+    const m = /^(.+?), (.+)$/.exec(e.label || '');
+    return m ? { key: m[1], value: m[2] } : null;
+  };
+  const valueOf = (e) => settingOf(e)?.value ?? '';
+  const rowOf = (els, key) => els.find((e) => TAPPABLE.test(e.type) && settingOf(e)?.key === key);
+  async function findRow(o, label, size) {
+    for (let i = 0; i <= (SCROLL || 3); i++) {
+      const e = o.els.find((x) => x.label === label && x.y > size.h * 0.1 && x.y + x.h / 2 < contentBottom(o.els, size));
+      if (e) return e;
+      await swipeUp(size);
+      const n = await observeSettled();
+      if (n.fp === o.fp) return null;
+      o = n;
+    }
+    return null;
+  }
+  async function keepSettings(s, act, before) {
+    const size = s.size || screenSize(before.els);
+    if (SWITCH.test(act.type)) {
+      const was = findEl(before.els, act)?.value;
+      // the switch where it can be tapped: further down a long screen it is scrolled to first
+      // (a tap at a place below the screen would hit the bar there, or nothing)
+      let o = await current();
+      if (!is(o, s)) o = await goTo(s);
+      if (!o) return;
+      o = await seek(o, act, s);
+      const e = findEl(o.els, act);
+      if (!e) return void warn(`switch "${clip(act.label, 50)}" on ${s.id} not found again · not checked`);
+      if (e.value === was) return;
+      await tapEl(e);
+      // read again where it is: a list that reloads on the tap may be at its top again
+      let n = await observeSettled();
+      if (!findEl(n.els, act)) {
+        const back = is(n, s) ? n : await goTo(s);
+        if (back) n = await seek(back, act, s);
+      }
+      const ok = findEl(n.els, act)?.value === was;
+      settings.push({ screen: s.id, name: s.name, setting: act.label, from: was, to: e.value, restored: ok });
+      if (ok) log('INFO', `switch "${clip(act.label, 50)}" on ${s.id} set back to ${was === '1' ? 'on' : 'off'}`);
+      else warn(`switch "${clip(act.label, 50)}" on ${s.id} changed and could not be set back`);
+      return;
+    }
+    const parent = s.entry && byId.get(s.parent);
+    if (!parent) return;
+    // after every tap here, wherever it led: a choice may stay, close the picker or open a page
+    // about what was chosen (Siri > Sprache > "Englisch (Indien)")
+    let o = await goTo(parent);
+    const row = o && rowOf(o.els, s.entry.key);
+    if (!row || valueOf(row) === s.entry.value) return;
+    const changed = valueOf(row);
+    log('INFO', `"${clip(act.label, 40)}" on ${s.id} changed "${s.entry.key}" to "${clip(changed, 40)}" · choosing "${clip(s.entry.value, 40)}" again`);
+    await tapEl(row);
+    o = await observeSettled();
+    const old = await findRow(o, s.entry.value, size);
+    if (old) {
+      await tapEl(old);
+      await settle();
+    }
+    o = await goTo(parent);
+    const after = o && rowOf(o.els, s.entry.key);
+    const ok = !!after && valueOf(after) === s.entry.value;
+    settings.push({ screen: s.id, name: s.name, setting: s.entry.key, from: s.entry.value, to: changed, restored: ok });
+    if (!ok) warn(`"${s.entry.key}" changed to "${clip(changed, 40)}" by a tap on ${s.id} and could not be set back to "${clip(s.entry.value, 40)}"`);
+  }
+
   async function goTo(s, { fresh = false } = {}) {
     if (s.oneTime) return null;
     const steps = chain(s);
@@ -1138,131 +1216,166 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
         continue;
       }
       for (const [i, act] of s.actions.entries()) {
-        if (over() || (full() && !follow)) {
-          log('WARN', 'limit reached · stopping');
-          atlas.meta.stopped = over() ? 'time' : 'screens';
-          break outer;
-        }
-        if (full() && !expected(s, act)) {
-          prog.done++; // screen limit: only the baseline's way on
-          continue;
-        }
-        prog.t0 ??= Date.now();
-        if (act.tab && tabs.has(tabKey(act))) {
-          const to = byId.get(tabs.get(tabKey(act)));
-          if (to && to !== s) addEdge(s, to, act);
-          tabsSaved++;
-          prog.done++;
-          progress();
-          continue;
-        }
-        const o = await goTo(s);
-        if (!o) {
-          prog.done += s.actions.length - i; // the rest of this screen is given up
-          progress();
-          break;
-        }
-        prog.done++;
-        progress();
-        const at = await seek(o, act, s);
-        const p = locate(at.els, act);
-        log('STEP', `tap "${clip(act.label || act.type, 60)}" on ${s.id}`);
-        if (act.tab) tabs.set(tabKey(act), null);
-        event('tap', { screen: s.id, x: p.x, y: p.y, size: s.size });
-        await driver.tap(p.x, p.y);
-
-        // still the app's own screen: neither crashed nor left, no need to ask for the app state
-        let n = await afterTap(at);
-        const state = rootApp && appLabel(n.els) === rootApp ? 4 : await appState();
-        if (state !== 4 && state > 1) {
-          // Safari or another app came to the front: note it, go back, register nothing
-          warn(`left app after tap "${clip(act.label || act.type, 60)}" on ${s.id} · returning`);
-          await (driver.activate ? driver.activate() : driver.launch());
-          await settle();
-          continue;
-        }
-        if (state <= 1) {
-          const fp = `crash:${s.id}:${act.label}`;
-          let cs = byFp.get(fp);
-          if (!cs) {
-            cs = { id: `x${String(atlas.screens.length).padStart(3, '0')}`, name: 'Crash', crash: true, fp, depth: s.depth + 1, path: [...s.path, refOf(act)], parent: s.id, screenshot: null, elements: 0, actions: [], blocked: [] };
-            byId.set(cs.id, cs);
-            atlas.screens.push(cs);
-            byFp.set(fp, cs);
-            event('screen', { id: cs.id, name: cs.name, depth: cs.depth, crash: true });
+        let tapped = null; // the screen as it was before the tap, for keepSettings
+        try {
+          if (over() || (full() && !follow)) {
+            log('WARN', 'limit reached · stopping');
+            atlas.meta.stopped = over() ? 'time' : 'screens';
+            break outer;
           }
-          addEdge(s, cs, act);
-          log('ERROR', `app.crash after tap "${clip(act.label || act.type, 60)}" on ${s.id}`);
-          save();
-          continue;
-        }
-
-        n = await ensureAuth(n);
-        // a tap further down that left the screen as it was, only scrolled (a link that opens
-        // nothing here): back to the top, where it is recognized; never on what only looks a
-        // little alike (a sheet would close with the swipe)
-        if (at !== o && !is(n, s) && score(n, s) >= threshold * 0.6) {
-          n = await toTop(n, s.size || screenSize(n.els));
-        }
-        // the baseline went somewhere else with this tap: once more, after a fresh start
-        const exp = expected(s, act);
-        const hitsExp = (x) => {
-          const k = known(x);
-          // the expected screen, possibly changed (a new button, other texts): no second try
-          return k ? k.base === exp.id : score(x, exp) >= threshold * 0.75;
-        };
-        // a button that only shares the place with the baseline's (renamed) may well be another
-        // button: where it leads is kept as it is, no second try
-        const renamed = pairFor(s, act)?.kind === 'renamed';
-        if (exp && renamed) log('INFO', hitsExp(n) ? `"${clip(act.label)}" on ${s.id} leads where "${clip(pairFor(s, act).base.label)}" led · the same button, renamed` : `"${clip(act.label)}" on ${s.id} leads elsewhere than "${clip(pairFor(s, act).base.label)}" did · another button at the same place`);
-        // the baseline's screen may only be slow to come (the app asks its server first): a while
-        // longer before calling it a different place
-        for (const t0 = Date.now(); exp && !renamed && exp.id !== s.base && !hitsExp(n) && Date.now() - t0 < c.settleMs * 2.5; ) {
-          await sleep(c.settleMs / 3);
-          n = await ensureAuth(await observeSettled());
-        }
-        if (exp && !renamed && exp.id !== s.base && !hitsExp(n)) {
-          log('INFO', `tap "${clip(act.label || act.type)}" on ${s.id} led elsewhere than in the baseline ("${exp.name}") · once more after a fresh start`);
-          const o2 = await goTo(s, { fresh: true });
-          if (o2) {
-            const o3 = await seek(o2, act, s);
-            const p2 = locate(o3.els, act);
-            await driver.tap(p2.x, p2.y);
-            const n2 = await afterTap(o3);
-            if ((rootApp && appLabel(n2.els) === rootApp) || (await appState()) === 4) {
-              n = await ensureAuth(n2);
-              log('INFO', hitsExp(n) ? `retry on ${s.id} · as in the baseline` : `retry on ${s.id} · different again, kept as it is`);
-            }
-          }
-        }
-        if (rootApp && appLabel(n.els) && appLabel(n.els) !== rootApp) {
-          warn(`left app after tap "${clip(act.label || act.type, 60)}" on ${s.id} (${appLabel(n.els)} in front) · returning`);
-          await (driver.activate ? driver.activate() : driver.launch());
-          await settle();
-          continue;
-        }
-        if (is(n, s)) {
-          if (act.tab) tabs.set(tabKey(act), s.id); // the tab of this screen
-          continue; // tap did not navigate (or only changed content)
-        }
-        let t = known(n);
-        if (!t && isConsent(n.els) && !(autoConsent() && consentAccept(n.els))) {
-          warn(`cookie or privacy screen after tap "${clip(act.label || act.type, 60)}" on ${s.id} · skipped, not decided automatically`);
-          continue;
-        }
-        if (!t) {
-          const refs = [...s.path, refOf(act)];
-          const base = matchBase(n, refs, s, act);
-          if (follow && !base && full()) {
-            skippedNew++; // a new screen, but the limit is reached: the baseline's screens first
+          if (full() && !expected(s, act)) {
+            prog.done++; // screen limit: only the baseline's way on
             continue;
           }
-          t = await register(n, s.depth + 1, refs, act.label, s.id, base);
-          reachedBy.set(t.id, act.tier);
-          queue.push(t);
+          prog.t0 ??= Date.now();
+          if (act.tab && tabs.has(tabKey(act))) {
+            const to = byId.get(tabs.get(tabKey(act)));
+            if (to && to !== s) addEdge(s, to, act);
+            tabsSaved++;
+            prog.done++;
+            progress();
+            continue;
+          }
+          const o = await goTo(s);
+          if (!o) {
+            prog.done += s.actions.length - i; // the rest of this screen is given up
+            progress();
+            break;
+          }
+          prog.done++;
+          progress();
+          let at = await seek(o, act, s);
+          // nothing listed but the app itself: a view of another process covers the screen (the
+          // contact picker of Settings > Siri > "Meine Informationen" comes seconds after its tap,
+          // and its rows are not in the app's tree). A tap now would choose in it blindly: the
+          // picker is closed with a fresh start first.
+          if (bare(at) && !bare(s)) {
+            log('INFO', `${s.id} is covered by a view the app does not list (a picker of another process) · closing it with a fresh start`);
+            const o2 = await goTo(s, { fresh: true });
+            at = o2 && (await seek(o2, act, s));
+            if (!at || bare(at)) {
+              warn(`"${clip(act.label || act.type, 60)}" on ${s.id} not tapped · the screen stays covered`);
+              continue;
+            }
+          }
+          const p = locate(at.els, act);
+          log('STEP', `tap "${clip(act.label || act.type, 60)}" on ${s.id}`);
+          if (act.tab) tabs.set(tabKey(act), null);
+          event('tap', { screen: s.id, x: p.x, y: p.y, size: s.size });
+          await driver.tap(p.x, p.y);
+          tapped = at;
+
+          // still the app's own screen: neither crashed nor left, no need to ask for the app state
+          let n = await afterTap(at);
+          const state = rootApp && appLabel(n.els) === rootApp ? 4 : await appState();
+          if (state !== 4 && state > 1) {
+            // Safari or another app came to the front: note it, go back, register nothing
+            warn(`left app after tap "${clip(act.label || act.type, 60)}" on ${s.id} · returning`);
+            await (driver.activate ? driver.activate() : driver.launch());
+            await settle();
+            continue;
+          }
+          if (state <= 1) {
+            const fp = `crash:${s.id}:${act.label}`;
+            let cs = byFp.get(fp);
+            if (!cs) {
+              cs = { id: `x${String(atlas.screens.length).padStart(3, '0')}`, name: 'Crash', crash: true, fp, depth: s.depth + 1, path: [...s.path, refOf(act)], parent: s.id, screenshot: null, elements: 0, actions: [], blocked: [] };
+              byId.set(cs.id, cs);
+              atlas.screens.push(cs);
+              byFp.set(fp, cs);
+              event('screen', { id: cs.id, name: cs.name, depth: cs.depth, crash: true });
+            }
+            addEdge(s, cs, act);
+            log('ERROR', `app.crash after tap "${clip(act.label || act.type, 60)}" on ${s.id}`);
+            save();
+            continue;
+          }
+
+          n = await ensureAuth(n);
+          // a tap further down that left the screen as it was, only scrolled (a link that opens
+          // nothing here): back to the top, where it is recognized; never on what only looks a
+          // little alike (a sheet would close with the swipe)
+          if (at !== o && !is(n, s) && score(n, s) >= threshold * 0.6) {
+            n = await toTop(n, s.size || screenSize(n.els));
+          }
+          // the baseline went somewhere else with this tap: once more, after a fresh start
+          const exp = expected(s, act);
+          const hitsExp = (x) => {
+            const k = known(x);
+            // the expected screen, possibly changed (a new button, other texts): no second try
+            return k ? k.base === exp.id : score(x, exp) >= threshold * 0.75;
+          };
+          // a button that only shares the place with the baseline's (renamed) may well be another
+          // button: where it leads is kept as it is, no second try
+          const renamed = pairFor(s, act)?.kind === 'renamed';
+          if (exp && renamed) log('INFO', hitsExp(n) ? `"${clip(act.label)}" on ${s.id} leads where "${clip(pairFor(s, act).base.label)}" led · the same button, renamed` : `"${clip(act.label)}" on ${s.id} leads elsewhere than "${clip(pairFor(s, act).base.label)}" did · another button at the same place`);
+          // the baseline's screen may only be slow to come (the app asks its server first): a while
+          // longer before calling it a different place
+          for (const t0 = Date.now(); exp && !renamed && exp.id !== s.base && !hitsExp(n) && Date.now() - t0 < c.settleMs * 2.5; ) {
+            await sleep(c.settleMs / 3);
+            n = await ensureAuth(await observeSettled());
+          }
+          if (exp && !renamed && exp.id !== s.base && !hitsExp(n)) {
+            log('INFO', `tap "${clip(act.label || act.type)}" on ${s.id} led elsewhere than in the baseline ("${exp.name}") · once more after a fresh start`);
+            const o2 = await goTo(s, { fresh: true });
+            if (o2) {
+              const o3 = await seek(o2, act, s);
+              const p2 = locate(o3.els, act);
+              await driver.tap(p2.x, p2.y);
+              const n2 = await afterTap(o3);
+              if ((rootApp && appLabel(n2.els) === rootApp) || (await appState()) === 4) {
+                n = await ensureAuth(n2);
+                log('INFO', hitsExp(n) ? `retry on ${s.id} · as in the baseline` : `retry on ${s.id} · different again, kept as it is`);
+              }
+            }
+          }
+          if (rootApp && appLabel(n.els) && appLabel(n.els) !== rootApp) {
+            warn(`left app after tap "${clip(act.label || act.type, 60)}" on ${s.id} (${appLabel(n.els)} in front) · returning`);
+            await (driver.activate ? driver.activate() : driver.launch());
+            await settle();
+            continue;
+          }
+          if (is(n, s)) {
+            if (act.tab) tabs.set(tabKey(act), s.id); // the tab of this screen
+            // a row that seems to open nothing may still be opening a view of another process (the
+            // contact picker of Siri > "Meine Informationen" comes seconds later): one more look
+            // before the next tap here, which would otherwise land in it. Not after a switch.
+            if (!SWITCH.test(act.type) && !bare(s)) {
+              await sleep(c.settleMs);
+              if (bare(await observe())) {
+                log('INFO', `tap "${clip(act.label || act.type, 60)}" on ${s.id} opened a view the app does not list (a picker of another process) · closing it with a fresh start`);
+                await goTo(s, { fresh: true });
+              }
+            }
+            continue; // tap did not navigate (or only changed content)
+          }
+          let t = known(n);
+          if (!t && isConsent(n.els) && !(autoConsent() && consentAccept(n.els))) {
+            warn(`cookie or privacy screen after tap "${clip(act.label || act.type, 60)}" on ${s.id} · skipped, not decided automatically`);
+            continue;
+          }
+          if (!t) {
+            const refs = [...s.path, refOf(act)];
+            const base = matchBase(n, refs, s, act);
+            if (follow && !base && full()) {
+              skippedNew++; // a new screen, but the limit is reached: the baseline's screens first
+              continue;
+            }
+            t = await register(n, s.depth + 1, refs, act.label, s.id, base);
+            // reached through a row that shows a value ("Sprache" · "Deutsch (Deutschland)", or
+            // "Stimme, Deutsch (Stimme 2)") and that value is a row here: a choice, which a tap
+            // here may change (see keepSettings)
+            const via = findEl(at.els, act);
+            const entry = via && !SWITCH.test(via.type) && settingOf(via);
+            if (entry && t.texts.includes(clip(entry.value, 80))) t.entry = entry;
+            reachedBy.set(t.id, act.tier);
+            queue.push(t);
+          }
+          if (act.tab) tabs.set(tabKey(act), t.id);
+          addEdge(s, t, act);
+        } finally {
+          if (tapped && c.keepSettings !== false) await keepSettings(s, act, tapped).catch((e) => warn(`setting back after "${clip(act.label, 40)}" on ${s.id} failed · ${e.message}`));
         }
-        if (act.tab) tabs.set(tabKey(act), t.id);
-        addEdge(s, t, act);
       }
     }
     if (skippedNew) log('INFO', `${skippedNew} new screen${skippedNew === 1 ? '' : 's'} not kept · screen limit reached, the baseline's screens came first`);
