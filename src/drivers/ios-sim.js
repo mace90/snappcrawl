@@ -27,13 +27,25 @@ export async function hasBinary(bin) {
   }
 }
 
-// Every simulator known to Xcode, newest runtime first.
-export async function listSimulators() {
-  const json = JSON.parse(await sh('xcrun', ['simctl', 'list', 'devices', 'available', '-j']));
+/* ---------- golden simulator: every run on a fresh copy ----------
+ * A simulator whose name starts with "snappcrawl golden" is never crawled itself: each crawl
+ * clones it (APFS copy, about a second), boots the copy, crawls it and deletes it. Whatever a run
+ * changes (a setting, a new entry, an intro seen) is gone with its copy, and every run starts
+ * from the same state. The golden one is prepared once: the app installed, its intro done,
+ * permissions decided. A copy can only be made while it is shut down. */
+export const GOLDEN = 'snappcrawl golden';
+export const RUN_COPY = 'snappcrawl run';
+export const isGolden = (s) => !!s && String(s.name).startsWith(GOLDEN);
+
+// Every simulator known to Xcode, newest runtime first. The copies of running crawls are left
+// out (all: with them).
+export async function listSimulators({ all = false } = {}) {
+  // a CI machine right after a build can take over a minute to answer
+  const json = JSON.parse(await sh('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], { timeout: 240_000 }));
   const out = [];
   for (const [runtime, devices] of Object.entries(json.devices || {})) {
     const rt = runtime.split('.').pop().replace(/^(\w+)-(\d+)-(\d+)$/, '$1 $2.$3').replace(/-/g, ' ');
-    for (const d of devices) out.push({ udid: d.udid, name: d.name, state: d.state, runtime: rt });
+    for (const d of devices) if (all || !d.name.startsWith(RUN_COPY)) out.push({ udid: d.udid, name: d.name, state: d.state, runtime: rt });
   }
   return out.sort((a, b) => (a.state === 'Booted' ? -1 : 0) - (b.state === 'Booted' ? -1 : 0) || b.runtime.localeCompare(a.runtime));
 }
@@ -85,10 +97,32 @@ const insideOf = (e, b) => e.x + e.w / 2 >= b.x && e.x + e.w / 2 <= b.x + b.w &&
  * Every driver implements the same small interface, so Android or real devices can be added later:
  *   resolve(), listApps(), launch(), isRunning(), elements(), tap(x, y), type(text), screenshot(file)
  */
+// Copies left by crawls that ended without deleting theirs (killed, crashed): the process named
+// in a copy's name is gone. A copy of a crawl still running is left alone.
+export async function removeStaleCopies() {
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return e.code === 'EPERM';
+    }
+  };
+  const stale = (await listSimulators({ all: true })).filter((s) => s.name.startsWith(RUN_COPY) && !alive(Number(/ pid (\d+)/.exec(s.name)?.[1])));
+  for (const s of stale) {
+    await sh('xcrun', ['simctl', 'shutdown', s.udid]).catch(() => {});
+    await sh('xcrun', ['simctl', 'delete', s.udid]).catch(() => {});
+  }
+  return stale.length;
+}
+
 export class IosSimulator {
   constructor({ udid = 'booted', bundleId } = {}) {
     this.platform = 'ios-sim';
+    this.target = udid; // what was asked for; with a golden simulator this.udid is its copy
     this.udid = udid;
+    this.copy = null; // { udid, golden } while a copy is in use
+    this.apps = []; // builds installed with install(): into every copy made after it, too
     this.bundleId = bundleId;
     this.companion = null; // direct gRPC line to idb_companion, else the idb command line
     this.transport = 'idb';
@@ -117,10 +151,13 @@ export class IosSimulator {
   }
 
   async resolve() {
+    if (this.copy) return this; // already on its copy (resolved twice: --build, then the crawl)
+    this.resolved = true;
     const sims = await listSimulators();
-    const sim = this.udid === 'booted' ? sims.find((s) => s.state === 'Booted') : sims.find((s) => s.udid === this.udid || s.name === this.udid);
+    let sim = this.target === 'booted' ? sims.find((s) => s.state === 'Booted') : sims.find((s) => s.udid === this.target || s.name === this.target);
     if (!sim) throw new Error('No booted simulator found. Boot one with: xcrun simctl boot "iPhone 16" && open -a Simulator');
-    if (sim.state !== 'Booted') await sh('xcrun', ['simctl', 'boot', sim.udid]);
+    if (isGolden(sim)) sim = await this.copyOf(sim);
+    else if (sim.state !== 'Booted') await sh('xcrun', ['simctl', 'boot', sim.udid]);
     Object.assign(this, { udid: sim.udid, name: sim.name, runtime: sim.runtime });
     await sh('idb', ['connect', this.udid]).catch(() => {});
     const address = process.env.SNAPPCRAWL_IDB === 'cli' ? null : companionAddress(this.udid);
@@ -135,6 +172,49 @@ export class IosSimulator {
       }
     }
     return this;
+  }
+
+  // A fresh copy of the golden simulator, booted, with the builds given to install().
+  async copyOf(golden) {
+    if (golden.state !== 'Shutdown') throw new Error(`${golden.name} is open for changes (${golden.state.toLowerCase()}) · a copy needs it shut down: snappcrawl golden close`);
+    await removeStaleCopies();
+    const name = `${RUN_COPY} ${new Date().toISOString().slice(0, 19).replace('T', ' ')} pid ${process.pid}`;
+    const udid = (await sh('xcrun', ['simctl', 'clone', golden.udid, name], { timeout: 120_000 })).trim();
+    this.copy = { udid, golden };
+    try {
+      await sh('xcrun', ['simctl', 'boot', udid]);
+      await sh('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 240_000 });
+      for (const app of this.apps) await sh('xcrun', ['simctl', 'install', udid, app], { timeout: 240_000 });
+    } catch (e) {
+      await this.release();
+      throw e;
+    }
+    this.copied = { golden: golden.name, udid: golden.udid };
+    return { udid, name: golden.name, runtime: golden.runtime, state: 'Booted' };
+  }
+
+  // The end of a crawl: its copy is shut down and deleted (nothing to do without a golden one).
+  // The next resolve() makes a new copy.
+  async release() {
+    if (!this.copy) return;
+    const { udid } = this.copy;
+    this.copy = null;
+    this.companion?.close();
+    this.companion = null;
+    this.transport = 'idb';
+    this.udid = this.target;
+    await sh('idb', ['disconnect', udid]).catch(() => {});
+    await sh('xcrun', ['simctl', 'shutdown', udid]).catch(() => {});
+    await sh('xcrun', ['simctl', 'delete', udid], { timeout: 120_000 }).catch(() => {});
+  }
+
+  // Install a build (.app). With a golden simulator: into the copy in use and into every later
+  // copy; the golden one itself stays as it was prepared.
+  async install(appPath) {
+    if (!this.apps.includes(appPath)) this.apps.push(appPath);
+    if (!this.resolved) await this.resolve();
+    if (this.copy) await sh('xcrun', ['simctl', 'install', this.copy.udid, appPath], { timeout: 240_000 });
+    else if (!this.copied) await sh('xcrun', ['simctl', 'install', this.udid, appPath], { timeout: 240_000 });
   }
 
   async listApps() {
@@ -178,6 +258,20 @@ export class IosSimulator {
     await sh('xcrun', ['simctl', 'install', this.udid, appPath]);
   }
 
+  // The accessibility tree. A busy simulator (a CI machine, a copy just booted) sometimes does not
+  // answer within idb's 10 s ("did not answer … retry the read"): read again, up to three times,
+  // instead of ending the run.
+  async describe() {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.fast('describe', (c) => c.describeAll(), async () => parseJsonish(await sh('idb', ['ui', 'describe-all', '--udid', this.udid, '--json'])));
+      } catch (e) {
+        if (attempt >= 3 || !/did not answer|timed? ?out|retry the read/i.test(e.message)) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
+    }
+  }
+
   // Bring the running app back to the front without restarting it.
   async activate() {
     await sh('xcrun', ['simctl', 'launch', this.udid, this.bundleId]);
@@ -189,7 +283,7 @@ export class IosSimulator {
   }
 
   async elements() {
-    const raw = await this.fast('describe', (c) => c.describeAll(), async () => parseJsonish(await sh('idb', ['ui', 'describe-all', '--udid', this.udid, '--json'])));
+    const raw = await this.describe();
     const els = (Array.isArray(raw) ? raw : [raw]).map(normalize).filter(Boolean);
     // iOS 26 (SwiftUI TabView): the tab bar is listed as one empty group, its tabs are missing.
     // The automation tree (what XCTest sees) has them: read it for the bar only.

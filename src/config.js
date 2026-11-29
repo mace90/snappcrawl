@@ -38,6 +38,7 @@ export const DEFAULTS = {
     maxPerList: 0, // only the first n cells of each list (0 = all)
     scroll: false, // scroll long screens page by page: their actions, texts and one tall picture
     maxScrollPages: 5, // with scroll: at most this many pages below the first
+    mode: 'test', // test: nothing that creates, sends or deletes is tapped · explore: everything (a full mind map)
     keepSettings: true, // a switch tapped or a choice made ("Sprache, Deutsch" → another row) is set back after the tap
     against: '', // bundle id of another app whose baseline this run is compared with (a second build)
     blocklist: [

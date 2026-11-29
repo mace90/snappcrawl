@@ -381,6 +381,20 @@ snappcrawl crawl --bundle com.acme.app --udid "iPhone 17" --then com.acme.app.be
 
 The test build has to be installed on the second simulator (it is booted if needed). The price: it cannot [follow the baseline](#comparable-runs-following-the-baseline), which is only being made, so its screens are matched afterwards like in any comparison (by path, structure and similarity). For the most exact comparison, leave out `--parallel`. In the web UI: **Setup → App → the second build runs → at the same time on …**. The log marks the lines of the two crawls with `1 │` and `2 │`.
 
+## The same start for every run: the golden simulator
+
+A comparison is only as reliable as the state the two runs start from. A setting changed, an entry created or an intro seen in one run is still there in the next, and the comparison reports it as a change of the app. With a **golden simulator** every run starts from the same state:
+
+```bash
+snappcrawl golden create "iPhone 17 Pro"   # a copy of a simulator you set up: app installed, intro done
+snappcrawl check --bundle com.example.app  # runs on a fresh copy of it, deleted afterwards
+```
+
+- **Prepared once.** `golden create` copies a simulator you have set up (the app installed, its intro done, permissions decided) to *snappcrawl golden iPhone 17 Pro*, starts it once and makes it the default device. To change it later: `snappcrawl golden open`, change what every run should start with, `snappcrawl golden close`.
+- **A copy per crawl.** A simulator whose name starts with *snappcrawl golden* is never crawled itself. Each crawl clones it (about 8 s), boots the copy (about 45 s) and deletes it at the end, whatever the run did there. Copies left by a crawl that was killed are deleted by the next one.
+- **Builds.** `--build`, the MCP `check` with `build` and `--reinstall` install into the copy; the golden simulator stays as it was prepared. `snappcrawl golden install <App.app>` puts a build into the golden simulator itself.
+- **Everywhere.** It is a simulator like the others: the web UI and the MCP tools use a copy when you pick it. Your own simulators are crawled as before.
+
 ## Comparable runs: following the baseline
 
 Two crawls of the same app rarely click through it the same way on their own. An animation that is not finished, a sheet that is still half open or a list that loaded a moment later is enough. One tap then lands on another view, that view takes a place in the screen limit, and everything after it shifts: a few screens turn up as *new*, others as *unreachable*, though nothing changed.
@@ -562,6 +576,12 @@ A crawl taps nearly everything, but it maps the app and should not change it: a 
 
 The log says what was set back (`switch "…" set back to on`, `changed "Sprache" to "…" · choosing "…" again`); what could not be set back is a warning. Every change is in the run's `meta.settings`. `crawl.keepSettings: false` leaves the app as the taps made it.
 
+## Test or explore
+
+A crawl is a **test** by default (`crawl.mode: "test"`): it taps nothing that creates, sends, shares or deletes something. Buttons whose label has one of these words, as a whole word, are left alone: *Neu/Neue …, Hinzufügen, Erstellen, Senden, Teilen, Löschen, Entfernen, Zurücksetzen, Speichern* and their English counterparts (*New, Add, Create, Send, Share, Delete, Remove, Reset, Save* …), and the symbols `plus`, `square.and.pencil`, `trash`, `paperplane`. *Neuigkeiten* or *Adresse* stay. The log lists them per screen (`test mode · not tapped, would change data: "Neue Erinnerung für Heute"`), the screen keeps them in `left`.
+
+`--explore` (`crawl.mode: "explore"`, UI: **Limits → mode**, MCP `explore`) taps them too, for a full map of the app, best on a [golden simulator](#the-same-start-for-every-run-the-golden-simulator), whose copy is gone after the run. A run stores its mode, and a check uses the mode of the baseline.
+
 ## Safety: the blocklist
 
 Elements whose label contains a blocklisted word are never tapped. Defaults: `log out`, `sign out`, `delete account`, `buy`, `purchase`, `pay now`, plus German equivalents. Extend it per app in `crawl.blocklist`. Skipped actions are logged as `action.skip`.
@@ -644,6 +664,7 @@ Both options are also in the web UI under **Setup → Limits and interruptions**
 | `crawl.maxPerList` | `0` | only the first n cells of each list, `0` = all (`--max-per-list`) |
 | `crawl.scroll` | `false` | scroll long screens page by page (`--scroll`, see [Long screens](#long-screens-scrolling)) |
 | `crawl.maxScrollPages` | `5` | with scroll: at most this many pages below the first (`--scroll-pages`) |
+| `crawl.mode` | `"test"` | `test`: nothing that creates, sends or deletes is tapped · `explore`: everything (`--explore`, see [Test or explore](#test-or-explore)) |
 | `crawl.keepSettings` | `true` | set back a switch or a choice a tap changed (see [Settings stay as they were](#settings-stay-as-they-were)) |
 | `diff.threshold` | `0.05` | per-pixel colour tolerance (0–1); at 0.1 a white card on the light gray iOS background goes unnoticed |
 | `diff.minChangedRatio` | `0.0005` | share of changed pixels below which a screen counts as unchanged |
@@ -681,11 +702,12 @@ Then `snappcrawl diff --ai`, or **Notes** in the web UI. Global settings live in
 | `snappcrawl devices` | simulators and iPhones with their state |
 | `snappcrawl boot <simulator>` | boot a simulator |
 | `snappcrawl apps` | apps on the simulator · `--device` for an iPhone |
+| `snappcrawl golden` · `golden create <simulator>` · `open` · `close` · `install <App.app>` · `rm` | the golden simulator: every crawl on a fresh copy (see [The same start for every run](#the-same-start-for-every-run-the-golden-simulator)) |
 | `snappcrawl wda setup \| start \| stop \| status` | WebDriverAgent for iPhones · `--team --bundle-id --udid` |
 | `snappcrawl check` | crawl and compare with the baseline in one go, for agents and CI · `--build --base-ref <ref> --project --scheme --set --json --junit`, exit codes 0–4 (see [With coding agents](#with-coding-agents)) |
 | `snappcrawl mcp` | MCP server on stdio for coding agents |
 | `snappcrawl init --agents` | AGENTS.md, CLAUDE.md, Copilot instructions and MCP configs for this repository |
-| `snappcrawl crawl` | explore the app · `--bundle --then --parallel --against --scroll --scroll-pages --udid --device --label --max-depth --max-screens --minutes --mfa --prepare --alerts --dismiss --block --prefer --max-per-list --intro --reinstall --no-follow --diff` |
+| `snappcrawl crawl` | explore the app · `--bundle --then --parallel --against --explore --scroll --scroll-pages --udid --device --label --max-depth --max-screens --minutes --mfa --prepare --alerts --dismiss --block --prefer --max-per-list --intro --reinstall --no-follow --diff` |
 | `snappcrawl runs` · `runs rm <run>` | list runs, delete one with its comparisons |
 | `snappcrawl baseline [run]` | show baselines, or make a run the baseline of its app |
 | `snappcrawl diff [base] [head]` | compare runs (default: baseline vs the newest run after it, or the pair of `crawl --then`) · `--ai` |

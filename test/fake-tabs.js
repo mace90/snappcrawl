@@ -28,7 +28,7 @@ const SCREENS = {
   },
   markets: { title: 'Märkte', els: () => [el('Cell', 'DAX', 0, 200, W, 60), el('Cell', 'Dow', 0, 265, W, 60)], taps: { DAX: 'quote', Dow: 'quote' } },
   profile: { title: 'Mein Profil', els: () => [el('Button', 'Einstellungen', 20, 200, 300, 44), el('Button', 'Datenschutz', 20, 750, 300, 52)], taps: { Einstellungen: 'settings' } },
-  article: { title: 'Artikel', els: () => [back, el('Button', 'Teilen', 20, 300, 120, 44)] },
+  article: { title: 'Artikel', els: () => [back, el('Button', 'Merken', 20, 300, 120, 44)] },
   quote: { title: 'Kurs', els: () => [back, info] },
   search: { title: 'Suchen', els: () => [back, info] },
   account: { title: 'Konto', els: () => [back, info] },

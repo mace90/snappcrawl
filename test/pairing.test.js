@@ -74,11 +74,11 @@ test('follow: a renamed button (same place) and a moved one (same label) are tap
 
 test('follow: another button at the same place is noted, not tried twice', async () => {
   const { store, base } = await withBaseline();
-  const { atlas, logs } = await run(store, new FakeApp({ changes: { home: { Profil: { label: 'Neu', to: 'news' } } } }));
-  assert.ok(logs.some((m) => /"Neu" on s\d+ leads elsewhere than "Profil" did · another button at the same place/.test(m)));
+  const { atlas, logs } = await run(store, new FakeApp({ changes: { home: { Profil: { label: 'Aktuell', to: 'news' } } } }));
+  assert.ok(logs.some((m) => /"Aktuell" on s\d+ leads elsewhere than "Profil" did · another button at the same place/.test(m)));
   assert.ok(!logs.some((m) => /once more after a fresh start/.test(m)));
   const r = report(store, base, atlas);
-  assert.deepEqual(home(r).hints.renamed, [{ from: 'Profil', to: 'Neu', type: 'Button', same: false }]);
+  assert.deepEqual(home(r).hints.renamed, [{ from: 'Profil', to: 'Aktuell', type: 'Button', same: false }]);
   assert.ok(r.screens.some((s) => s.name === 'Profil' && s.reason === 'unreachable'));
 });
 

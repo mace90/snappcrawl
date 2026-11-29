@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { annotate } from '../src/ai.js';
 import { banner, checklist } from '../src/banner.js';
-import { GLOBAL_FILE, LOCAL_FILE, TEMPLATE, loadConfig } from '../src/config.js';
+import { GLOBAL_FILE, LOCAL_FILE, TEMPLATE, loadConfig, setGlobal } from '../src/config.js';
+import * as golden from '../src/golden.js';
 import * as control from '../src/control.js';
 import { crawl, formatEta } from '../src/crawler.js';
 import { createDemo } from '../src/demo.js';
@@ -45,6 +46,11 @@ ${t.bold('Devices')}
   devices                     list simulators and iPhones
   boot <simulator>            boot a simulator, e.g. snappcrawl boot "iPhone 17"
   apps                        list apps on the simulator, or on an iPhone with --device
+  golden                      the golden simulator: every crawl on a fresh copy of it, deleted afterwards
+  golden create <simulator>   make one as a copy of a simulator you set up (app installed, intro done)
+                              --name <text> · it becomes the default device
+  golden open | close         boot it to change it (install a build, decide a prompt) · shut it down again
+  golden install <App.app>    put a build into it · golden rm: delete it
   wda setup                   build WebDriverAgent for the connected iPhone (--team <TEAM_ID>)
   wda start                   start it on the iPhone and forward port 8100 (crawl does this itself)
   wda stop                    stop it
@@ -87,6 +93,8 @@ ${t.bold('Crawl options')}
   --label <text>              tag the run, e.g. v2.4.0
   --max-depth <n>  --max-screens <n>  --minutes <n>
   --mfa <none|totp|prompt|manual>
+  --explore                   may create, send and delete (a mind map of everything); by default a crawl
+                              is a test and leaves buttons like "New …", "Add", "+", "Send", "Delete" alone
   --no-follow                 explore freely; by default a run with a baseline repeats it first
                               (its screens in its order, a tap that lands elsewhere tried once more)
   --intro <keep|skip|fresh>   screens an app shows only on its first start (default: like the baseline, else keep)
@@ -177,6 +185,8 @@ const { values: opt, positionals: pos } = parseArgs({
     configuration: { type: 'string' },
     set: { type: 'string', multiple: true },
     junit: { type: 'string' },
+    name: { type: 'string' },
+    explore: { type: 'boolean' },
   },
 });
 
@@ -324,6 +334,40 @@ const commands = {
     if (opt.json) emit({ simulators: sims, iphones: phones.map((d) => ({ name: d.name, udid: d.udid, ios: d.ios, connected: !!d.paired, lock: d.lock, developerMode: d.developerMode, wdaReady: !!d.wda?.control })), errors });
   },
 
+  // the golden simulator: prepared once, every crawl on a fresh copy of it
+  async golden() {
+    const sub = pos[1] || '';
+    const log = t.logLine;
+    if (sub === 'create') {
+      if (!pos[2]) throw expected('a copy of which simulator? · snappcrawl golden create "iPhone 17 Pro" (set it up first: the app installed, its intro done)');
+      const g = await golden.createGolden(pos[2], { name: opt.name || '', log });
+      setGlobal('device.platform', 'ios-sim');
+      setGlobal('device.udid', g.udid);
+      say(`\n  ${t.ok(`${g.name} · the default device now`)}\n  ${t.gray('every crawl and check runs on a fresh copy of it, deleted afterwards')}\n  ${t.gray('change it:')} snappcrawl golden open · ${t.gray('then')} snappcrawl golden close\n`);
+      return opt.json && emit(g);
+    }
+    if (sub === 'open') return void (await golden.openGolden(pos[2], { log }));
+    if (sub === 'close') return void (await golden.closeGolden(pos[2], { log }));
+    if (sub === 'install') {
+      if (!pos[2]) throw expected('which build? · snappcrawl golden install <App.app> [golden]');
+      return void (await golden.installIntoGolden(pos[3], path.resolve(pos[2]), { log }));
+    }
+    if (sub === 'rm') {
+      const g = await golden.removeGolden(pos[2], { log });
+      if (cfg.device.udid === g.udid) setGlobal('device.udid', 'booted');
+      return;
+    }
+    if (sub) throw expected(`golden ${sub}? · create <simulator>, open, close, install <App.app>, rm`);
+    const all = await golden.goldens();
+    const stale = await golden.removeStaleCopies();
+    if (stale) say(t.gray(`  ${stale} left-over cop${stale === 1 ? 'y' : 'ies'} of ended crawls deleted`));
+    t.title('golden', 'every crawl on a fresh copy');
+    if (all.length) t.table(all.map((g) => [g.name, g.state === 'Shutdown' ? t.green('ready') : t.yellow('open · golden close'), t.gray(g.runtime), t.gray(g.udid), cfg.device.udid === g.udid ? t.white('default') : '']), { head: ['name', 'state', 'runtime', 'udid', ''] });
+    else say(t.gray('  none yet · set up a simulator (app installed, intro done), then: snappcrawl golden create "<its name>"'));
+    say();
+    if (opt.json) emit({ goldens: all.map((g) => ({ ...g, default: cfg.device.udid === g.udid })) });
+  },
+
   async boot() {
     if (!pos[1]) throw expected('which simulator? · snappcrawl boot "iPhone 17" (snappcrawl devices lists them)');
     const sim = await control.bootSimulator(pos[1], { log: t.logLine });
@@ -335,6 +379,7 @@ const commands = {
     await (d.findDevice ? d.findDevice() : d.resolve());
     t.title('apps', `${d.name} · ${d.runtime}`);
     const apps = await d.listApps();
+    await d.release?.(); // a golden simulator: the copy made to look
     t.table(apps.map((a) => [a.name, a.bundleId, t.gray(a.type || '')]), { head: ['name', 'bundle id', 'type'] });
     say();
     if (opt.json) emit({ device: d.name, udid: d.udid, apps: apps.map((a) => ({ ...a, baseline: store.baselineFor(a.bundleId) })) });
@@ -377,7 +422,8 @@ const commands = {
     if (!cfg.app.bundleId) throw expected(`no app given · --bundle com.example.app or app.bundleId in ${LOCAL_FILE} (snappcrawl apps lists bundle ids)`);
     // check: the limits of the baseline unless given, so none of its screens is out of reach
     const lim = checking ? baselineLimits(store, opt.against || cfg.app.bundleId) : null;
-    if (lim) Object.assign(cfg.crawl, { maxDepth: lim.maxDepth, maxScreens: lim.maxScreens, timeLimitMin: lim.timeLimitMin, maxPerList: lim.maxPerList || 0, ...(lim.scroll ? { scroll: true, maxScrollPages: lim.maxScrollPages } : {}) });
+    if (lim) Object.assign(cfg.crawl, { maxDepth: lim.maxDepth, maxScreens: lim.maxScreens, timeLimitMin: lim.timeLimitMin, maxPerList: lim.maxPerList || 0, ...(lim.scroll ? { scroll: true, maxScrollPages: lim.maxScrollPages } : {}), ...(lim.mode ? { mode: lim.mode } : {}) });
+    if (opt.explore) cfg.crawl.mode = 'explore';
     if (opt['max-depth']) cfg.crawl.maxDepth = Number(opt['max-depth']);
     if (opt['max-screens']) cfg.crawl.maxScreens = Number(opt['max-screens']);
     if (opt.minutes) cfg.crawl.timeLimitMin = Number(opt.minutes);
@@ -460,14 +506,14 @@ const commands = {
         await driver.resolve();
         if (baseBuilt) {
           // the other git state first, as the baseline
-          await installApp(driver.udid, baseBuilt.app);
+          await (driver.install ? driver.install(baseBuilt.app) : installApp(driver.udid, baseBuilt.app));
           t.logLine('INFO', `installed ${opt['base-ref']} · crawling it as the baseline`);
           const a = await crawl({ driver, cfg: structuredClone(cfg), store, io, label: opt['base-ref'].replace(/[^\w.-]+/g, '-') });
           if (a.meta.status !== 'done') throw expected(`the crawl of ${opt['base-ref']} did not finish · ${a.meta.error || ''}`);
           store.setBaseline(a.meta.id);
           t.logLine('INFO', `baseline of ${cfg.app.bundleId} is now ${a.meta.id} (${opt['base-ref']})`);
         }
-        await installApp(driver.udid, built.app);
+        await (driver.install ? driver.install(built.app) : installApp(driver.udid, built.app));
         t.logLine('INFO', `installed the working tree's build · ${path.basename(built.app)}`);
       }
       if (opt.then) {

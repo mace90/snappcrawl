@@ -117,10 +117,20 @@ const isBack = (e) => !!e.back || BACK.test(e.label);
 // One key per tab across the whole run: the tab bar looks the same on every screen.
 const tabKey = (a) => `tab:${a.id || norm(a.label) || Math.round(a.x)}`;
 
-function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPerList = 0 } = {}) {
+// crawl.mode "test" (the default): a run changes no data. Buttons that create, send, share or
+// delete something are left alone ("Neue Erinnerung", "Sprache hinzufügen …", "Senden",
+// "Verlauf löschen", "Vorschläge zurücksetzen", a "+" or a trash can). As a whole word, so
+// "Neuigkeiten" or "Adresse" stay. crawl.mode "explore" taps them too, for a full mind map,
+// best on a copy of a golden simulator.
+export const WRITES = /(^|[\s,(„"'])(neue?[rsnm]?|new|hinzufügen|add|erstellen|create|anlegen|verfassen|compose|senden|send|abschicken|teilen|share|posten|veröffentlichen|publish|hochladen|upload|löschen|delete|entfernen|remove|zurücksetzen|reset|speichern|save|abonnieren|subscribe)(?=$|[\s,.…:)“"'])/i;
+export const WRITE_SYMBOLS = /^(plus|plus\.circle(\.fill)?|plus\.app(\.fill)?|square\.and\.pencil|square\.and\.arrow\.up|trash(\.fill|\.circle(\.fill)?)?|paperplane(\.fill)?|arrow\.up\.circle\.fill|minus\.circle(\.fill)?|\+)$/i;
+export const writes = (e) => WRITES.test(e.label || '') || WRITE_SYMBOLS.test(e.label || '') || WRITE_SYMBOLS.test(e.id || '');
+
+function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPerList = 0, explore = false } = {}) {
   const seen = new Set();
   const actions = [];
   const blocked = [];
+  const left = []; // test mode: would change data
   const web = [];
   const bars = els.filter(barOf);
   const lists = els.filter((e) => LISTS.test(e.type)).sort((a, b) => a.w * a.h - b.w * b.h); // innermost first
@@ -139,6 +149,10 @@ function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPe
       continue;
     }
     if (isBack(e)) continue;
+    if (!explore && writes(e)) {
+      left.push(e.label || e.id);
+      continue;
+    }
     const key = `${e.type}:${e.id || norm(e.label) || `${Math.round(c.x)},${Math.round(c.y)}`}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -171,7 +185,7 @@ function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPe
     delete a._rank;
     delete a._list;
   }
-  return { actions: kept, blocked, web: [...new Set(web)], limited };
+  return { actions: kept, blocked, web: [...new Set(web)], limited, left: [...new Set(left)] };
 }
 
 const appLabel = (els) => els.find((e) => /^application$/i.test(e.type))?.label || '';
@@ -221,7 +235,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   const deadline = started + c.timeLimitMin * 60_000;
   const atlas = {
     version: 1,
-    meta: { id: runId, label, created: new Date(started).toISOString(), app: cfg.app.bundleId, device: null, status: 'running', limits: { maxDepth: c.maxDepth, maxScreens: c.maxScreens, timeLimitMin: c.timeLimitMin, maxPerList: c.maxPerList || 0, prefer: c.prefer || [], ...(c.scroll ? { scroll: true, maxScrollPages: Number(c.maxScrollPages) || 5 } : {}) } },
+    meta: { id: runId, label, created: new Date(started).toISOString(), app: cfg.app.bundleId, device: null, status: 'running', limits: { maxDepth: c.maxDepth, maxScreens: c.maxScreens, timeLimitMin: c.timeLimitMin, maxPerList: c.maxPerList || 0, prefer: c.prefer || [], mode: c.mode === 'explore' ? 'explore' : 'test', ...(c.scroll ? { scroll: true, maxScrollPages: Number(c.maxScrollPages) || 5 } : {}) } },
     screens: [],
     edges: [],
   };
@@ -764,6 +778,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
    * Pages end when nothing moves any more, at crawl.maxScrollPages, or when no element is on
    * both reads (then the pictures cannot be joined). Afterwards the screen is scrolled back up. */
   const SCROLL = c.scroll ? Math.max(1, Number(c.maxScrollPages) || 5) : 0;
+  const EXPLORE = c.mode === 'explore'; // else a test: nothing that would change data is tapped (see WRITES)
   const swipeUp = (size) => driver.swipe(size.w / 2, size.h * 0.7, size.w / 2, size.h * 0.4, { duration: 1 });
   const swipeDown = (size) => driver.swipe(size.w / 2, size.h * 0.4, size.w / 2, size.h * 0.7, { duration: 1 });
   async function scrollPages(o, size, shot) {
@@ -895,7 +910,8 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     // with --intro skip or fresh you asked for cookie banners to be accepted: the banner is
     // kept as a screen whose only action is accepting it
     const yes = consent && autoConsent() ? consentAccept(o.els) : null;
-    const { actions, blocked, web, limited } = yes ? { actions: [{ type: yes.type, label: yes.label, id: yes.id, x: center(yes).x, y: center(yes).y, tier: 'nav' }], blocked: [], web: [], limited: 0 } : consent ? { actions: [], blocked: [], web: [], limited: 0 } : actionsOf(o.els, size, c.blocklist, { webLinks: c.webLinks, prefer: [].concat(c.prefer || []), maxPerList: Number(c.maxPerList) || 0 });
+    const pick = (els) => actionsOf(els, size, c.blocklist, { webLinks: c.webLinks, prefer: [].concat(c.prefer || []), maxPerList: Number(c.maxPerList) || 0, explore: EXPLORE });
+    const { actions, blocked, web, limited, left = [] } = yes ? { actions: [{ type: yes.type, label: yes.label, id: yes.id, x: center(yes).x, y: center(yes).y, tier: 'nav' }], blocked: [], web: [], limited: 0 } : consent ? { actions: [], blocked: [], web: [], limited: 0 } : pick(o.els);
     if (depth < c.maxDepth) prog.total += actions.length;
     let paired = null;
     if (base) {
@@ -917,7 +933,9 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     if (pages.length && !consent) {
       const seen = new Set(actions.map(akey));
       for (const [i, p] of pages.entries()) {
-        for (const a of actionsOf(upTo(p), size, c.blocklist, { webLinks: c.webLinks, prefer: [].concat(c.prefer || []), maxPerList: Number(c.maxPerList) || 0 }).actions) {
+        const r = pick(upTo(p));
+        for (const l of r.left) if (!left.includes(l)) left.push(l);
+        for (const a of r.actions) {
           if (a.tab || seen.has(akey(a))) continue;
           seen.add(akey(a));
           actions.push({ ...a, y: a.y + p.offset, page: i + 1 });
@@ -926,6 +944,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       }
     }
     const s = { id, name: uniqueName(names, nameOf(o.els, size, via)), fp: o.fp, sig: o.sig, depth, path: pathRefs, parent, screenshot: file, elements: o.els.length, size, actions, blocked, texts };
+    if (left.length) s.left = left; // test mode: would change data, not tapped
     const focus = dialogOf(o.els, size);
     if (focus && !pages.length) s.focus = focus;
     if (pages.length) s.pages = pages.map((p) => ({ offset: Math.round(p.offset), fp: p.fp, sig: p.sig }));
@@ -943,6 +962,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     save();
     log('INFO', `screen.new ${id} "${s.name}" · ${o.els.length} elements · ${actions.length} actions · depth ${depth}${pages.length ? ` · ${pages.length + 1} pages, ${Math.round(pages.at(-1).offset + size.h)} pt` : ''}`);
     for (const b of blocked) log('WARN', `action.skip "${b}" (blocklist)`);
+    if (s.left) log('STEP', `test mode · not tapped, would change data: ${s.left.map((l) => `"${clip(l, 40)}"`).join(', ')}`);
     for (const w of web) log('STEP', `action.skip "${clip(w)}" (web link)`);
     if (limited) log('STEP', `action.skip ${limited} more list item${limited === 1 ? '' : 's'} (max ${c.maxPerList} per list)`);
     for (const p of paired?.pairs.filter((x) => x.hint) || []) {
@@ -1157,6 +1177,10 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     atlas.meta.device = { platform: driver.platform, name: driver.name, runtime: driver.runtime, udid: driver.udid };
     if (driver.statusBar) atlas.meta.device.statusBar = driver.statusBar; // points, used to mask it in diffs
     log('INFO', `device ${driver.name} · ${driver.runtime} · ${driver.udid}`);
+    if (driver.copied) {
+      atlas.meta.device.golden = driver.copied.udid; // the run started from its state
+      log('INFO', `a fresh copy of the golden simulator · deleted after the run`);
+    }
     try {
       atlas.meta.appName = (await driver.listApps()).find((a) => a.bundleId === cfg.app.bundleId)?.name || '';
     } catch {}
@@ -1391,6 +1415,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     atlas.meta.error = e.message;
     log('ERROR', e.message);
   } finally {
+    await driver.release?.().catch((e) => log('WARN', `the copy of the golden simulator was not deleted · ${e.message}`));
     atlas.meta.finished = new Date().toISOString();
     atlas.meta.durationMs = Date.now() - started;
     save();
