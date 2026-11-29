@@ -40,7 +40,8 @@ export const isGolden = (s) => !!s && String(s.name).startsWith(GOLDEN);
 // Every simulator known to Xcode, newest runtime first. The copies of running crawls are left
 // out (all: with them).
 export async function listSimulators({ all = false } = {}) {
-  const json = JSON.parse(await sh('xcrun', ['simctl', 'list', 'devices', 'available', '-j']));
+  // a CI machine right after a build can take over a minute to answer
+  const json = JSON.parse(await sh('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], { timeout: 240_000 }));
   const out = [];
   for (const [runtime, devices] of Object.entries(json.devices || {})) {
     const rt = runtime.split('.').pop().replace(/^(\w+)-(\d+)-(\d+)$/, '$1 $2.$3').replace(/-/g, ' ');
