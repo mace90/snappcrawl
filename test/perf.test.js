@@ -34,7 +34,7 @@ test('perf: a screen on the way is reached without restarting the app', async ()
   assert.equal(atlas.meta.status, 'done');
   assert.ok(logs.some((m) => /replay s\d+ ok · from s\d+ without a restart/.test(m)));
   assert.ok(n.launches <= 6, `${n.launches} launches (11 before)`);
-  assert.ok(n.reads <= 175, `${n.reads} reads (205 before)`);
+  assert.ok(n.reads <= 185, `${n.reads} reads (205 before; one more per new screen since the read after its picture)`);
 });
 
 test('perf: the app state is asked only when the screen is not the app’s own', async () => {

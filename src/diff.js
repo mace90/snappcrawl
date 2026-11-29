@@ -57,7 +57,9 @@ function boxesFrom(diff, w, h) {
 // width in points, for the scale (3 if unknown); screenHeight: one screen's height in points.
 // ignoreHomeIndicator: the bar at the bottom of Face ID iPhones, which iOS tints after what was
 // on screen before (bottom 2.5 %, middle half of the width), system UI like the status bar.
-export function comparePng(fileA, fileB, outFile, { threshold = 0.05, ignoreStatusBar = true, statusBarRatio, minChangedRatio = 0, ignore = [], points, screenHeight, ignoreHomeIndicator = true } = {}) {
+// focus: a dialog over another screen ([{ x, y, w, h }] in points, its texts and buttons): only
+// those are compared; what is behind (the screen it was opened on, as it happened to be) is not.
+export function comparePng(fileA, fileB, outFile, { threshold = 0.05, ignoreStatusBar = true, statusBarRatio, minChangedRatio = 0, ignore = [], points, screenHeight, ignoreHomeIndicator = true, focus = null } = {}) {
   let a = readPng(fileA);
   let b = readPng(fileB);
   if (a.width !== b.width) {
@@ -101,6 +103,14 @@ export function comparePng(fileA, fileB, outFile, { threshold = 0.05, ignoreStat
     const x0 = Math.round(w * 0.25);
     const x1 = Math.round(w * 0.75);
     for (let y = h - Math.round(screen * 0.025); y < h; y++) a.data.copy(bData, (y * w + x0) * 4, (y * w + x0) * 4, (y * w + x1) * 4);
+  }
+  // focus: only these rects count; every other pixel of b is taken from a
+  if (focus?.length) {
+    const keep = new Uint8Array(w * h);
+    for (const r of focus) {
+      for (let y = Math.max(0, Math.floor(r.y * scale)); y < Math.min(h, Math.ceil((r.y + r.h) * scale)); y++) keep.fill(1, y * w + Math.max(0, Math.floor(r.x * scale)), y * w + Math.min(w, Math.ceil((r.x + r.w) * scale)));
+    }
+    for (let i = 0; i < w * h; i++) if (!keep[i]) a.data.copy(bData, i * 4, i * 4, i * 4 + 4);
   }
   for (const r of ignore) {
     const x0 = r ? Math.max(0, Math.floor(r.x * scale)) : 0;
@@ -185,8 +195,9 @@ export function buildReport({ store, baseId, headId, cfg }) {
     } else {
       const file = `${h.id}.png`;
       const areas = ignoreOf(h, b);
-      const r = comparePng(path.join(store.runDir(baseId), b.screenshot), path.join(store.runDir(headId), h.screenshot), path.join(outDir, file), { ...cfg.diff, statusBarRatio: statusBarRatio([[base, b], [head, h]]), ignore: areas, points: h.size?.w || b.size?.w, screenHeight: h.size?.h || b.size?.h });
+      const r = comparePng(path.join(store.runDir(baseId), b.screenshot), path.join(store.runDir(headId), h.screenshot), path.join(outDir, file), { ...cfg.diff, statusBarRatio: statusBarRatio([[base, b], [head, h]]), ignore: areas, points: h.size?.w || b.size?.w, screenHeight: h.size?.h || b.size?.h, focus: (h.focus && b.focus) || null });
       if (areas.length) entry.ignored = areas;
+      if (h.focus && b.focus) entry.focus = h.focus;
       const changed = r.ratio >= cfg.diff.minChangedRatio;
       Object.assign(entry, { status: changed ? 'changed' : 'same', ratio: r.ratio, boxes: changed ? r.boxes : [], size: [r.width, r.height], diffImg: changed ? `diffs/${baseId}__${headId}/${file}` : null, sizeMismatch: !!r.sizeMismatch });
     }

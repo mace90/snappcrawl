@@ -12,6 +12,14 @@
 - Drivers: `swipe` on the simulator (idb_companion HID swipe, or `idb ui swipe`) and on iPhones (WebDriverAgent `dragfromtoforduration`).
 - iOS Settings, depth 1: 16 screens instead of 10.
 - Fix: an app that was already in front before the start counted as not started (the launch wait of the previous fix).
+- Settings, 100 screens, scrolled twice, showed four weak spots, fixed:
+  - a screen read while the one before was still animating out shared nothing with the first swipe and was not scrolled at all: the first swipe is measured again from a fresh read;
+  - a tap on a row under a floating search field hit the field (it opened the keyboard): the field counts as covering what lies under it, also when the floating bar was not recognised;
+  - a tap further down that opened nothing left the list scrolled, and it came back as a second screen of the same name: the list is scrolled back to the top and recognised;
+  - a long picture without a bar at the bottom ended with a row of the first page again (behind the home indicator): that strip is now plain.
+- A screen is read once more after its picture is steady: the read right after a tap could still hold parts of the screen before, whose texts then counted for the new one ("Kalender" with the list it was opened from) and whose search bar cut its tall picture short.
+- A dialog over another screen (an alert, a small sheet: iOS lists only its own elements) is compared alone; the screen dimmed behind it, in whatever scroll position, does not count.
+- Screen names: a heading in the upper third names the screen (iOS 26 "Apple Intelligence & Siri" under its icon, not the "BETA" badge above it).
 
 - Fix: after a launch the simulator shows the app that was in front before, or the home screen, for a moment, on a cold start for seconds. The crawler took that for the app's first screen and every tap after it for a crash. It now waits until the app is in front (its own label once known), up to 15 s, and otherwise stops with "… did not come to the front".
 

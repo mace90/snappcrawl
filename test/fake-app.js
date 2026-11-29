@@ -54,8 +54,8 @@ const sheetEls = () => [text('Neu: Watchlists', 300), text('Behalte deine Kurse 
 const consentEls = () => [text('Ihre Privatsphäre ist uns wichtig', 200), text('Wir verwenden Cookies, wenn Sie auf Alle akzeptieren tippen.', 260), btn('Alle akzeptieren', 600), btn('Alle ablehnen', 660), { ...btn('Datenschutzerklärung', 720, 'Link'), web: true }];
 
 export class FakeApp {
-  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0 } = {}) {
-    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long });
+  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '' } = {}) {
+    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead });
     this.offset = 0; // scroll position of the long list (long: its number of rows)
     this.swipes = 0;
     this.pinFails = 0;
@@ -251,6 +251,7 @@ export class FakeApp {
     }
     if (this.extra && this.screen === 'home' && el.label === 'Neu') return void this.stack.push('news');
     if (this.long && this.screen === 'home' && el.label === 'Alle Übungen') return void this.stack.push('long');
+    if (this.screen === 'long' && el.label === this.dead) return; // dead: a row that opens nothing (the list stays where it was)
     if (this.screen === 'long' && /^Übung [A-Z]$/.test(el.label)) return void this.stack.push(el.label === 'Übung R' ? 'secret' : 'detail'); // R: the 18th row
     if (this.screen === 'home' && el.label === 'Profil' && ++this.profileTaps === this.flaky) return void this.stack.push('profile2');
     const ch = el.orig ? this.changes[this.screen]?.[el.orig] : null;
