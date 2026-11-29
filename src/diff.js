@@ -172,6 +172,19 @@ export function buildReport({ store, baseId, headId, cfg }) {
   const followed = head.meta.followed === baseId;
   const baseById = new Map(base.screens.map((s) => [s.id, s]));
   const pairsOf = []; // [head screen, base screen, report entry] for the button hints
+  // A screen the baseline does not have is new only when the baseline tapped the same button on
+  // the same screen and got elsewhere. When it never tapped it (it stopped at its limit or ended
+  // early before it got there), the screen was not reached by the baseline: no change of the app.
+  const baseOf = new Map(); // head screen id -> base screen
+  const notReachedIds = new Set();
+  const baseTapped = (bp, label) => base.edges.some((e) => e.from === bp.id && (e.action?.label || '') === label);
+  const unreachedByBase = (h) => {
+    if (notReachedIds.has(h.parent)) return true; // under a screen the baseline did not reach
+    const bp = baseOf.get(h.parent);
+    const label = h.path.at(-1)?.label || '';
+    if (bp) return !baseTapped(bp, label) && (!!base.meta.stopped || base.meta.status === 'failed');
+    return false;
+  };
 
   for (const h of head.screens) {
     let b = followed && h.base ? baseById.get(h.base) || null : null;
@@ -188,6 +201,9 @@ export function buildReport({ store, baseId, headId, cfg }) {
       if (b?.crash) entry.known = true; // the baseline crashed there too
     } else if (!b && h.oneTime) {
       Object.assign(entry, { status: 'skipped', reason: 'one-time (skipped)' });
+    } else if (!b && unreachedByBase(h)) {
+      Object.assign(entry, { status: 'skipped', reason: `not reached by the baseline (${base.meta.status === 'failed' ? 'it ended early' : `its ${base.meta.stopped === 'time' ? 'time' : 'screen'} limit`})`, notReached: true });
+      notReachedIds.add(h.id);
     } else if (!b) {
       Object.assign(entry, { status: 'new' });
     } else if (b.crash) {
@@ -202,6 +218,7 @@ export function buildReport({ store, baseId, headId, cfg }) {
       Object.assign(entry, { status: changed ? 'changed' : 'same', ratio: r.ratio, boxes: changed ? r.boxes : [], size: [r.width, r.height], diffImg: changed ? `diffs/${baseId}__${headId}/${file}` : null, sizeMismatch: !!r.sizeMismatch });
     }
     if (b && !h.crash && !b.crash) pairsOf.push([h, b, entry]);
+    if (b) baseOf.set(h.id, b);
     idMap.set(h.id, entry.id);
     if (b) baseIdMap.set(b.id, entry.id);
     screens.push(entry);
@@ -213,7 +230,8 @@ export function buildReport({ store, baseId, headId, cfg }) {
     baseIdMap.set(b.id, id);
     // the head run stopped at its screen or time limit: a screen it did not get to is not broken
     const gone = b.oneTime ? { status: 'skipped', reason: 'one-time (skipped)', oneTime: true }
-      : head.meta.stopped ? { status: 'skipped', reason: `not reached (${head.meta.stopped === 'time' ? 'time' : 'screen'} limit)` }
+      : head.meta.stopped ? { status: 'skipped', reason: `not reached (${head.meta.stopped === 'time' ? 'time' : 'screen'} limit)`, notReached: true }
+      : head.meta.status === 'failed' ? { status: 'skipped', reason: 'not reached (the run ended early)', notReached: true }
       : { status: 'bad', reason: 'unreachable' };
     screens.push({ id, name: b.name, depth: b.depth, path: b.path.map((r) => r.label || r.type), elements: b.elements, ...gone, baseImg: img(baseId, b), headImg: null, diffImg: null, ratio: null, boxes: [], size: null });
   }
@@ -262,7 +280,10 @@ export function buildReport({ store, baseId, headId, cfg }) {
     head: { id: headId, label: head.meta.label, device: head.meta.device?.name || '' },
     app: head.meta.app,
     appName: head.meta.appName || '',
-    summary: { screens: screens.length, same: count('same'), changed: count('changed'), new: count('new'), bad: count('bad'), skipped: count('skipped') },
+    summary: { screens: screens.length, same: count('same'), changed: count('changed'), new: count('new'), bad: count('bad'), skipped: count('skipped'), notReached: screens.filter((s) => s.notReached).length },
+    launchCrashes: { base: base.meta.launchCrashes || [], head: head.meta.launchCrashes || [] },
+    ...(head.meta.nothingToTap ? { nothingToTap: head.meta.nothingToTap === 'inner' ? 'inner' : 'drawn' } : {}),
+    ...(head.meta.status === 'failed' ? { headFailed: head.meta.error || 'the run ended early' } : {}),
     screens,
     edges,
     review: previous?.review || {},

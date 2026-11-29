@@ -20,7 +20,7 @@ const run = async (app, crawlOpts = {}) => {
 };
 
 test('mode: what would change data, as whole words and symbols', () => {
-  const yes = ['Neue Erinnerung für Heute', 'Neuer Eintrag', 'Sprache hinzufügen …', 'Add to cart', 'Senden', 'Teilen', 'Siri- und Diktierverlauf löschen', 'Ausgeblendete Vorschläge zurücksetzen', 'Speichern', 'New Message', 'plus', 'square.and.pencil', 'trash', '+'];
+  const yes = ['Neue Erinnerung für Heute', 'Neuer Eintrag', 'Sprache hinzufügen …', 'Add to cart', 'Senden', 'Teilen', 'Siri- und Diktierverlauf löschen', 'Ausgeblendete Vorschläge zurücksetzen', 'Speichern', 'New Message', '\uFFFCHinzufügen', 'plus', 'square.and.pencil', 'trash', '+'];
   const no = ['Neuigkeiten', 'News', 'Adresse', 'Einstellungen', 'Sprache', 'Details', 'Allgemein', 'Datenschutz & Sicherheit', 'Sendungen', 'circle.dotted', 'Teilnehmer', 'Löschfristen'];
   for (const l of yes) assert.ok(writes({ label: l }), l);
   for (const l of no) assert.ok(!writes({ label: l }), l);

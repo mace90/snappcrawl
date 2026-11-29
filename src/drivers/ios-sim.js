@@ -226,7 +226,8 @@ export class IosSimulator {
 
   async launch() {
     await sh('xcrun', ['simctl', 'terminate', this.udid, this.bundleId]).catch(() => {});
-    await sh('xcrun', ['simctl', 'launch', this.udid, this.bundleId]);
+    // the first start on a copy just booted can take over a minute
+    await sh('xcrun', ['simctl', 'launch', this.udid, this.bundleId], { timeout: 180_000 });
   }
 
   // Like a first start: empty the app's data container (documents, settings, caches, cookies)
@@ -270,6 +271,44 @@ export class IosSimulator {
         await new Promise((r) => setTimeout(r, 1000 * attempt));
       }
     }
+  }
+
+  // The crash report macOS wrote for this simulator since `since` (ms): its file, what happened
+  // and the topmost frame of the crashed thread. null when there is none (yet).
+  // macOS writes the report up to half a minute after the crash: waited for up to waitMs.
+  async crashReport(since, { waitMs = 40_000 } = {}) {
+    for (const until = Date.now() + waitMs; ; ) {
+      const r = this.findCrashReport(since);
+      if (r || Date.now() >= until || !(await this.crashedHere(since))) return r;
+      await new Promise((res) => setTimeout(res, 2000));
+    }
+  }
+
+  // the app is not running: worth waiting for its report
+  async crashedHere() {
+    return !(await this.isRunning().catch(() => false));
+  }
+
+  findCrashReport(since) {
+    const dir = path.join(process.env.HOME || '', 'Library/Logs/DiagnosticReports');
+    let files = [];
+    try {
+      files = fs.readdirSync(dir).filter((f) => f.endsWith('.ips')).map((f) => path.join(dir, f)).filter((f) => fs.statSync(f).mtimeMs >= since - 2000);
+    } catch {
+      return null;
+    }
+    for (const file of files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)) {
+      try {
+        const text = fs.readFileSync(file, 'utf8');
+        if (!text.includes(this.udid)) continue; // in its path (with escaped slashes) and its coalition
+        const body = JSON.parse(text.slice(text.indexOf('\n') + 1));
+        const t = (body.threads || []).find((x) => x.triggered);
+        const f = t?.frames?.find((x) => body.usedImages?.[x.imageIndex]?.name && !/^lib(objc|system|dispatch|swiftCore)/.test(body.usedImages[x.imageIndex].name)) || t?.frames?.[0];
+        const frame = f ? `${body.usedImages?.[f.imageIndex]?.name || '?'}${f.symbol ? ' ' + f.symbol : ''}` : '';
+        return { file, process: body.procName || '', reason: [body.exception?.type, body.exception?.signal].filter(Boolean).join(' ') || body.termination?.indicator || '', frame };
+      } catch {}
+    }
+    return null;
   }
 
   // Bring the running app back to the front without restarting it.
