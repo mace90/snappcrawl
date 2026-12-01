@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### What a change most likely is
+- Every open screen in the result (MCP, `--json`, Markdown) has a `cause`: `kind` (crash, known-crash, navigation, unreachable, new-screen, text, buttons, layout, visual, volatile-likely, noise-likely, device), `confidence` (high, medium, low: that it is a change of the app), `why` in one sentence with the names and labels, and all `signals`. From what was measured, no model. `causes` counts them.
+- `trust` for the whole result (high, medium, low) with its reasons: the run ended early, only the start screen, a crash while starting, another device size, screens not reached, likely noise, pixel-only changes without anything learned.
+- A tap that leads elsewhere is told apart: the comparison records for an unreachable screen what the same tap did in the new run (another screen, the button gone, not tapped, left out in test mode) and for a new screen what it opened in the baseline. A long page that got longer or shorter says by how many points.
+- In an incomplete run (ended early, only the start screen) every cause but a crash is `low`. A button without a label is named as such.
+- iOS 26 toolbars (Calendar): seconds after the start the bar is listed as one group without its buttons, and a symbol-only button has no label. Their buttons and names come from the automation tree, kept by place, so every run lists the same buttons. Before, a check of Calendar now and then covered only the start screen and called three screens unreachable.
+- The terminal report has a *likely* column; `snappcrawl init --agents` tells agents about `cause`, `trust` and `learn`.
+
 ### Learning what changes by itself
 - `snappcrawl check --learn` (MCP `check` with `learn: true`): a second run of the same build is compared with the baseline, and what differs is learned as changing by itself, per baseline screen: the changed pixels, the places of changed texts, and buttons renamed, moved or gone. Later comparisons with that baseline leave it out; a real change next to it is still found. Without a baseline it crawls twice. `snappcrawl learn [run]` learns from a run you have, `learn show` lists it, `learn forget` drops it. Stored in `runs/<baseline>/volatile.json`; learning again adds to it.
 - The result lists what was learned (`learned`), screens that change mostly by themselves, and screens only one of the two runs reached (`unstable`). The web UI draws learned areas dashed.

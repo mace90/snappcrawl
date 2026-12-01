@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { causeOf, incompleteOf, trustOf } from './causes.js';
 import { decisionOf, hintLines, needsReview, reviewState } from './report.js';
 
 // The result of a comparison for machines: coding agents (MCP, `--json`), CI and PR comments.
@@ -26,12 +27,14 @@ export function summarize(report, store) {
   const file = (rel) => (rel ? path.join(store.root, rel) : null);
   const screens = changes.map((s) => {
     const words = s.texts && { added: s.texts.added.slice(0, 15), removed: s.texts.removed.slice(0, 15) };
+    const cause = causeOf(s, { incomplete: incompleteOf(report) });
     return {
       id: s.id,
       name: s.name,
       status: s.status === 'bad' ? 'broken' : s.status,
       ...(s.reason ? { reason: s.reason } : {}),
       ...(s.known ? { known: true } : {}),
+      ...(cause ? { cause } : {}),
       decision: decisionOf(report, s),
       path: ['start', ...s.path],
       ...(s.ratio != null ? { pixelsChanged: `${(s.ratio * 100).toFixed(2)} %` } : {}),
@@ -43,6 +46,8 @@ export function summarize(report, store) {
     };
   });
   const sum = report.summary;
+  const causes = {};
+  for (const s of screens) if (s.cause) causes[s.cause.kind] = (causes[s.cause.kind] || 0) + 1;
   return {
     verdict,
     app: report.app,
@@ -50,6 +55,8 @@ export function summarize(report, store) {
     head: { run: report.head.id, label: report.head.label || '' },
     counts: { screens: sum.screens, same: sum.same, changed: sum.changed, new: sum.new, broken: sum.bad, notReached: sum.notReached || 0, oneTime: sum.skipped - (sum.notReached || 0) },
     review: { open: state.open, approved: state.approved, rejected: state.rejected },
+    causes,
+    trust: trustOf(report, screens),
     ...(launch.length ? { launchCrashes: launch } : {}),
     ...(report.headFailed ? { runEndedEarly: report.headFailed } : {}),
     ...(report.nothingToTap ? { coverage: report.nothingToTap === 'inner' ? 'start screen only: the app opened on an inner screen it remembered' : 'start screen only: nothing on it the crawler could tap' } : {}),
@@ -93,6 +100,7 @@ export function summaryMarkdown(r) {
     lines.push('| screen | status | pixels | decision | what changed |', '|---|---|---|---|---|');
     for (const s of r.screens) {
       const what = [
+        s.cause ? `${s.cause.kind} (${s.cause.confidence})` : '',
         s.reason,
         s.texts?.added.length ? `new text: ${s.texts.added.slice(0, 4).map((t) => `"${t}"`).join(', ')}` : '',
         s.texts?.removed.length ? `gone: ${s.texts.removed.slice(0, 4).map((t) => `"${t}"`).join(', ')}` : '',
@@ -102,6 +110,7 @@ export function summaryMarkdown(r) {
     }
     lines.push('');
   }
+  if (r.trust && r.trust.level !== 'high') lines.push(`**Trust: ${r.trust.level}** · ${r.trust.reasons.join(' ')}`, '');
   for (const n of r.next) lines.push(`- ${n}`);
   return lines.join('\n');
 }

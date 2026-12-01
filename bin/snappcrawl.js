@@ -21,6 +21,7 @@ import { applyReview, decisionOf, hintLines, needsReview, renderReport, reportFi
 import { startServer } from '../src/server.js';
 import { startMcp } from '../src/mcp.js';
 import { EXIT, summarize, summaryMarkdown } from '../src/summary.js';
+import { causeOf, incompleteOf } from '../src/causes.js';
 import { baselineLimits, checkResult } from '../src/check.js';
 import { learnVolatile, learnedOf } from '../src/learn.js';
 import { initAgents } from '../src/agents.js';
@@ -273,10 +274,14 @@ function printReport(r) {
   const once = s.skipped - (s.notReached || 0);
   t.table([[t.green('same'), s.same], [t.yellow('changed'), s.changed], [t.cyan('new'), s.new], [t.red('broken'), s.bad], ...(s.notReached ? [[t.gray('not reached'), s.notReached]] : []), ...(once ? [[t.gray('one-time'), once]] : [])]);
   for (const x of r.launchCrashes?.head || []) say(`  ${t.red('crash on launch')}${x.after ? ` after tap ${x.after}` : ''}${x.reason ? t.gray(` · ${x.reason}${x.frame ? ` in ${x.frame}` : ''}`) : ''}${x.report ? `\n  ${t.gray(x.report)}` : ''}`);
-  const rows = r.screens.filter((x) => x.status !== 'same').map((x) => [x.id, x.name, TONE[x.status](x.reason || STATUS[x.status]), pct(x.ratio), r.notes[x.id]?.summary ? t.gray(r.notes[x.id].summary) : '']);
+  const cause = (x) => {
+    const c = causeOf(x, { incomplete: incompleteOf(r) });
+    return c ? `${c.kind}${c.confidence === 'high' ? '' : t.gray(` · ${c.confidence}`)}` : '';
+  };
+  const rows = r.screens.filter((x) => x.status !== 'same').map((x) => [x.id, x.name, TONE[x.status](x.reason || STATUS[x.status]), cause(x), pct(x.ratio), r.notes[x.id]?.summary ? t.gray(r.notes[x.id].summary) : '']);
   if (rows.length) {
     say();
-    t.table(rows, { head: ['id', 'screen', 'status', 'Δ px', 'note'] });
+    t.table(rows, { head: ['id', 'screen', 'status', 'likely', 'Δ px', 'note'] });
   }
   const hints = r.screens.filter((x) => x.hints);
   if (hints.length) {

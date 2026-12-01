@@ -323,7 +323,7 @@ export class IosSimulator {
 
   async elements() {
     const raw = await this.describe();
-    const els = (Array.isArray(raw) ? raw : [raw]).map(normalize).filter(Boolean);
+    const els = await this.toolbars((Array.isArray(raw) ? raw : [raw]).map(normalize).filter(Boolean));
     // iOS 26 (SwiftUI TabView): the tab bar is listed as one empty group, its tabs are missing.
     // The automation tree (what XCTest sees) has them: read it for the bar only.
     // Sometimes the tabs are there, but named after their symbols (house, gear): the names learned
@@ -338,6 +338,42 @@ export class IosSimulator {
     }
     const items = await this.tabItems(bar).catch(() => []);
     return items.length ? [...els.filter((e) => !inBar.includes(e)), ...items] : els;
+  }
+
+  // iOS 26 toolbars (Calendar): a few seconds after the start the bar is listed as one group
+  // ("Symbolleiste") without its buttons, and a button showing only a symbol has no label. The
+  // automation tree has both: read for such a bar, its buttons' names kept by place, so every run
+  // lists the same buttons with the same names however the bar happens to be listed.
+  async toolbars(els) {
+    const bars = els.filter((e) => e.bar === 'tool');
+    if (!bars.length) return els;
+    const named = (this.toolAt ||= new Map()); // place → name
+    const place = (e) => `${Math.round((e.x + e.w / 2) / 8)}:${Math.round((e.y + e.h / 2) / 8)}`;
+    let out = els;
+    for (const bar of bars) {
+      const inBar = out.filter((e) => e !== bar && insideOf(e, bar) && /button/i.test(e.type));
+      if (inBar.length && inBar.every((e) => e.label || named.has(place(e)))) {
+        out = out.map((e) => (inBar.includes(e) && !e.label ? { ...e, label: named.get(place(e)) } : e));
+        continue;
+      }
+      const items = await this.barButtons(bar).catch(() => []);
+      for (const it of items) named.set(place(it), it.label);
+      if (!items.length) continue;
+      if (!inBar.length) out = [...out, ...items];
+      else out = out.map((e) => (inBar.includes(e) && !e.label ? { ...e, label: named.get(place(e)) || '' } : e));
+    }
+    return out;
+  }
+
+  // The labelled buttons inside a bar, from the automation tree.
+  async barButtons(bar) {
+    const raw = await this.fast('describe', (c) => c.describeAll({ clientType: 5 }), async () => parseJsonish(await sh('idb', ['ui', 'describe-all', '--udid', this.udid, '--client-type', 'xctest', '--json'])));
+    const seen = new Set();
+    return (Array.isArray(raw) ? raw : [raw]).filter((e) => e && /^button$/i.test(e.type || '')).map(normalize).filter((e) => {
+      if (!e || !e.label || e.w <= 0 || !insideOf(e, bar)) return false;
+      const k = `${e.label}@${Math.round(e.x)},${Math.round(e.y)}`;
+      return !seen.has(k) && seen.add(k);
+    });
   }
 
   async tabItems(bar, again = true) {

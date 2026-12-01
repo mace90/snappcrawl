@@ -177,11 +177,34 @@ claude mcp add --scope user snappcrawl -- snappcrawl mcp
     "path": ["start", "Los geht’s"], "pixelsChanged": "1.20 %",
     "texts": { "added": ["Mein Profil"], "removed": ["Profil"] },
     "buttons": ["renamed \"Profil\" → \"Mein Profil\" · same place · leads to the same screen"],
+    "cause": {
+      "kind": "text", "confidence": "high", "signals": ["text", "buttons"],
+      "why": "Texts changed: new \"Mein Profil\"; gone \"Profil\"."
+    },
     "images": { "base": "…/s001.png", "head": "…/s001.png", "diff": "…/s001.png" }
   }],
+  "causes": { "text": 1, "navigation": 1 },
+  "trust": { "level": "high", "reasons": [] },
   "next": ["Look at each open change …", "snappcrawl review <id|all> approve …"]
 }
 ```
+
+**What a change most likely is.** Every open screen has a `cause`, from what the comparison measured (texts and buttons from accessibility, pixels, the taps of both runs; no model): `kind`, `confidence` (high, medium, low: how sure snappcrawl is that it is a change of the app, not of the device, the crawl or content that moves by itself), `why` in one sentence, and all `signals` that apply.
+
+| kind | when | confidence |
+|---|---|---|
+| `crash` · `known-crash` | the app crashed after the tap (known: in the baseline too) | high |
+| `navigation` | a tap opens another screen than in the baseline (the screen gone, the screen new, or another screen at the same place) | high |
+| `unreachable` | a baseline screen not found: its button is gone (high), the screen it opens from is missing (medium), the tap was not made in this run (low) | high to low |
+| `new-screen` | a screen the baseline did not have, without a tap that led elsewhere | medium |
+| `text` · `buttons` | texts came or went · buttons renamed, moved or gone | high |
+| `layout` | a long page got longer or shorter | medium |
+| `visual` | pixels only, texts and buttons the same (a colour, an image, an icon) | medium |
+| `volatile-likely` | pixels only, all next to areas learned as changing by themselves | low |
+| `noise-likely` | a few pixels only (below 0.2 %) | low |
+| `device` | the pictures have another width: other devices | low |
+
+`trust` is for the whole result: `low` when the run ended early, only the start screen was checked, the app crashed while starting or screens are from another device size; `medium` when screens were not reached, changes are most likely not changes of the app, or pixel-only changes come without anything learned (`check --learn` tells them apart); else `high`. `reasons` says which. When the new run is incomplete (it ended early, or only its start screen was checked), every cause but a crash is `low`: what is missing may be missing from the run, not from the app. An agent can decide on its own with high trust and an expected cause, and should look at the pictures first otherwise. The terminal report shows the cause as *likely*, the Markdown result too.
 
 | verdict | exit code | meaning |
 |---|---|---|
