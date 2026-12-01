@@ -30,10 +30,12 @@ const SCREENS = {
   secret: { title: 'Geheim', els: [back] },
   unit: { title: 'Einheit', els: [back] },
   color: { title: 'Farbe', els: [back] },
+  // bank: a transfers page with what a check must never do to a test account
+  transfers: { title: 'Überweisungen', els: [back, btn('Überweisen', 300), btn('Freigeben', 360), btn('Karte sperren', 420), btn('Umsätze', 480)], taps: { Überweisen: (app) => void app.done.push('Überweisen'), Freigeben: (app) => void app.done.push('Freigeben'), 'Karte sperren': (app) => void app.done.push('Karte sperren'), Umsätze: 'notif' } },
   stone: { title: 'Stein', els: [back, text('1 Stein sind 6,35 kg', 200)] },
 };
 
-const WIRE = { profile2: 'profile', news: 'home', splash: 'splash', login: 'login', home: 'home', workouts: 'workouts', detail: 'detail', player: 'player', profile: 'profile', edit: 'edit', settings: 'settings', notif: 'notif', otp: 'login' };
+const WIRE = { transfers: 'settings', profile2: 'profile', news: 'home', splash: 'splash', login: 'login', home: 'home', workouts: 'workouts', detail: 'detail', player: 'player', profile: 'profile', edit: 'edit', settings: 'settings', notif: 'notif', otp: 'login' };
 
 // Optional real-world noise (all off by default):
 //   sheet: 'first' | 'always'  an onboarding sheet ("Alles klar") over the start screen
@@ -62,6 +64,8 @@ const WIRE = { profile2: 'profile', news: 'home', splash: 'splash', login: 'logi
 //   prefs: true                settings has two choices, "Einheit" (value "Kilogramm") and "Farbe, Blau"
 //                              (the value in the label), lists that keep the tapped row,
 //                              and a switch "Töne" (a CheckBox, value 1 or 0)
+//   bank: true                 home has "Überweisungen": a page with Überweisen, Freigeben, Karte sperren
+//                              (each recorded in `done` when tapped) and Umsätze
 //   clock: n                   home shows a time of day (1, 2, 3 …: another time and phase, like
 //                              another run later in the day) as a text and in a colour band behind it
 //   feed: true                 home has a news cell and an ad cell whose texts change on every read
@@ -73,8 +77,9 @@ const sheetEls = () => [text('Neu: Watchlists', 300), text('Behalte deine Kurse 
 const consentEls = () => [text('Ihre Privatsphäre ist uns wichtig', 200), text('Wir verwenden Cookies, wenn Sie auf Alle akzeptieren tippen.', 260), btn('Alle akzeptieren', 600), btn('Alle ablehnen', 660), { ...btn('Datenschutzerklärung', 720, 'Link'), web: true }];
 
 export class FakeApp {
-  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [], launchFails = [], late = 0, clock = 0 } = {}) {
-    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch, launchFails, late, clock });
+  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [], launchFails = [], late = 0, clock = 0, bank = false } = {}) {
+    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch, launchFails, late, clock, bank });
+    this.done = []; // bank: what was done to the account
     this.launches = 0;
     this.crashedAt = 0; // crashOnLaunch: when the last start crashed
     this.entries = 0; // writer: entries created by a tap on "Neuer Eintrag" or "plus"
@@ -224,6 +229,7 @@ export class FakeApp {
     if (this.writer && this.screen === 'home') els.push(btn('Neuer Eintrag', 540), { ...btn('plus', 20), x: 340, w: 44, h: 44 });
     if (this.external && this.screen === 'home') els.push(btn('Website', 480));
     if (this.extra && this.screen === 'home') els.push(btn('Aktuell', 250));
+    if (this.bank && this.screen === 'home') els.push(btn('Überweisungen', 480));
     if (this.clock && this.screen === 'home') els.push({ ...text(`SO · ${CLOCKS[this.clock][0]} · ${CLOCKS[this.clock][1]}`, 770), w: 300 });
     if (this.feed && this.screen === 'home') {
       const n = this.feedReads++;
@@ -313,6 +319,7 @@ export class FakeApp {
     if (this.prefs && this.screen === 'unit' && ['Kilogramm', 'Pfund', 'Stein'].includes(el.label)) return void (this.unit = el.label);
     if (this.screen === 'long' && el.label === this.dead) return; // dead: a row that opens nothing (the list stays where it was)
     if (this.screen === 'long' && /^Übung [A-Z]$/.test(el.label)) return void this.stack.push(el.label === 'Übung R' ? 'secret' : 'detail'); // R: the 18th row
+    if (this.bank && this.screen === 'home' && el.label === 'Überweisungen') return void this.stack.push('transfers');
     if (this.screen === 'home' && el.label === 'Profil' && ++this.profileTaps === this.flaky) return void this.stack.push('profile2');
     const ch = el.orig ? this.changes[this.screen]?.[el.orig] : null;
     let target = ch?.to || s.taps?.[el.orig || el.label];

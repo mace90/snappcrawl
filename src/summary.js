@@ -46,6 +46,7 @@ export function summarize(report, store) {
     };
   });
   const sum = report.summary;
+  const left = leftAloneOf(report, store);
   const causes = {};
   for (const s of screens) if (s.cause) causes[s.cause.kind] = (causes[s.cause.kind] || 0) + 1;
   return {
@@ -57,12 +58,32 @@ export function summarize(report, store) {
     review: { open: state.open, approved: state.approved, rejected: state.rejected },
     causes,
     trust: trustOf(report, screens),
+    ...(left ? { leftAlone: left } : {}),
     ...(launch.length ? { launchCrashes: launch } : {}),
     ...(report.headFailed ? { runEndedEarly: report.headFailed } : {}),
     ...(report.nothingToTap ? { coverage: report.nothingToTap === 'inner' ? 'start screen only: the app opened on an inner screen it remembered' : 'start screen only: nothing on it the crawler could tap' } : {}),
     screens,
     next: nextSteps(verdict, screens, report),
   };
+}
+
+// What the new run did not tap on purpose: in test mode what would change data, always the
+// blocklist. Per label, with the first screen it was on (at most 40 of each).
+function leftAloneOf(report, store) {
+  let run;
+  try {
+    run = store.readRun(report.head.id);
+  } catch {
+    return null;
+  }
+  const collect = (key) => {
+    const seen = new Map();
+    for (const s of run.screens || []) for (const l of s[key] || []) if (l && !seen.has(l)) seen.set(l, s.name);
+    return [...seen].slice(0, 40).map(([label, screen]) => ({ label, screen }));
+  };
+  const testMode = collect('left');
+  const blocklist = collect('blocked');
+  return testMode.length || blocklist.length ? { testMode, blocklist } : null;
 }
 
 function nextSteps(verdict, screens, report) {

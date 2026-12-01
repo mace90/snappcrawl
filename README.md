@@ -623,13 +623,15 @@ The log says what was set back (`switch "…" set back to on`, `changed "Sprache
 
 ## Test or explore
 
-A crawl is a **test** by default (`crawl.mode: "test"`): it taps nothing that creates, sends, shares or deletes something. Buttons whose label has one of these words, as a whole word, are left alone: *Neu/Neue …, Hinzufügen, Erstellen, Senden, Teilen, Löschen, Entfernen, Zurücksetzen, Speichern* and their English counterparts (*New, Add, Create, Send, Share, Delete, Remove, Reset, Save* …), and the symbols `plus`, `square.and.pencil`, `trash`, `paperplane`. *Neuigkeiten* or *Adresse* stay. The log lists them per screen (`test mode · not tapped, would change data: "Neue Erinnerung für Heute"`), the screen keeps them in `left`.
+A crawl is a **test** by default (`crawl.mode: "test"`): it taps nothing that creates, sends, shares or deletes something. Buttons whose label has one of these words, as a whole word, are left alone: *Neu/Neue …, Hinzufügen, Erstellen, Senden, Teilen, Löschen, Entfernen, Zurücksetzen, Speichern* and their English counterparts (*New, Add, Create, Send, Share, Delete, Remove, Reset, Save* …), and the symbols `plus`, `square.and.pencil`, `trash`, `paperplane`. For banking apps also money, orders, approvals and contracts: *Überweisen, Überweisung, Freigeben, Freigabe, Bestätigen, Ausführen, Kaufen, Verkaufen, Order, Handeln, Zahlen, Einzahlen, Auszahlen, Investieren, Beantragen, Eröffnen, Abschließen, Unterschreiben, Aktivieren* (and *Transfer, Approve, Confirm, Buy, Sell, Pay, Apply* …). *Neuigkeiten* or *Adresse* stay, and so do lists: the tab *Überweisungen* or *Freigaben* is opened, the button *Überweisen* or *Freigeben* on it is not. A login is filled in and confirmed by its own step, not by these rules. The log lists them per screen (`test mode · not tapped, would change data: "Neue Erinnerung für Heute"`), the screen keeps them in `left`.
 
 `--explore` (`crawl.mode: "explore"`, UI: **Limits → mode**, MCP `explore`) taps them too, for a full map of the app, best on a [golden simulator](#the-same-start-for-every-run-the-golden-simulator), whose copy is gone after the run. A run stores its mode, and a check uses the mode of the baseline.
 
 ## Safety: the blocklist
 
-Elements whose label contains a blocklisted word are never tapped. Defaults: `log out`, `sign out`, `delete account`, `buy`, `purchase`, `pay now`, plus German equivalents. Extend it per app in `crawl.blocklist`. Skipped actions are logged as `action.skip`.
+Elements whose label contains a blocklisted word are never tapped, also not with `--explore`. Defaults: `log out`, `sign out`, `delete account`, `buy`, `purchase`, `pay now`, and what leaves a test account unusable for the next run: `sperren` (*Karte sperren*), `lock card`, `freeze card`, `kündigen`, `terminate`, `konto schließen`, `close account`, `widerrufen`, `revoke`, plus German equivalents. Extend it per app in `crawl.blocklist` or with `--block "<word>,<word>"`. Skipped actions are logged as `action.skip`.
+
+**Before the first run of an app that handles money**, look first: `snappcrawl crawl --dry-run --bundle <id>` (MCP `check` with `dryRun: true`) starts the app, logs in, reads the start screen and lists what a crawl would tap, what test mode leaves alone and what the blocklist leaves alone. Nothing is tapped, nothing is kept. Every check result (`--json`, MCP) has `leftAlone`: the buttons the run did not tap on purpose, with the screen each was on, so a review can see that a transfer or an approval was never touched.
 
 ## Crawl order
 
