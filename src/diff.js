@@ -70,6 +70,7 @@ export function comparePng(fileA, fileB, outFile, { threshold = 0.05, ignoreStat
   // the same width, another height: a long page (crawl.scroll) that got longer or shorter. Both
   // are compared at the larger height; the rows only one of them has count as changed.
   let longer = false;
+  const grew = b.height - a.height; // pixels the head picture is taller (a long page that got longer)
   if (a.height !== b.height) {
     const h = Math.max(a.height, b.height);
     const pad = (img) => {
@@ -125,7 +126,7 @@ export function comparePng(fileA, fileB, outFile, { threshold = 0.05, ignoreStat
   const changed = pixelmatch(a.data, bData, out.data, w, h, { threshold, includeAA: false, alpha: 0.15, diffColor: [255, 0, 0], aaColor: [255, 255, 0] });
   const ratio = changed / (w * h);
   if (ratio >= minChangedRatio) fs.writeFileSync(outFile, PNG.sync.write(out));
-  return { ratio, boxes: changed ? boxesFrom(out.data, w, h, maxBoxes) : [], width: w, height: h, ...(longer ? { heightChanged: true } : {}) };
+  return { ratio, boxes: changed ? boxesFrom(out.data, w, h, maxBoxes) : [], width: w, height: h, ...(longer ? { heightChanged: true, grew } : {}) };
 }
 
 // Screens are matched across runs by the baseline screen a run that followed the baseline
@@ -224,6 +225,7 @@ export function buildReport({ store, baseId, headId, cfg, allBoxes = false }) {
       if (h.focus && b.focus) entry.focus = h.focus;
       const changed = r.ratio >= cfg.diff.minChangedRatio;
       Object.assign(entry, { status: changed ? 'changed' : 'same', ratio: r.ratio, boxes: changed ? r.boxes : [], size: [r.width, r.height], diffImg: changed ? `diffs/${baseId}__${headId}/${file}` : null, sizeMismatch: !!r.sizeMismatch });
+      if (changed && r.heightChanged) entry.grew = Math.round(r.grew / (r.width / (h.size?.w || b.size?.w || r.width / 3))); // points
     }
     if (b && !h.crash && !b.crash) pairsOf.push([h, b, entry]);
     if (b) baseOf.set(h.id, b);
@@ -232,6 +234,36 @@ export function buildReport({ store, baseId, headId, cfg, allBoxes = false }) {
     screens.push(entry);
   }
 
+  // How a screen of one run was reached, and what the other run did with the same tap: for an
+  // unreachable baseline screen, where the head run got with it (ledTo) or that it never tapped it
+  // (notTapped); for a new screen, where the baseline got with it (before). For agents: a button
+  // that leads elsewhere now is a change of navigation, a tap left out says little.
+  const headById = new Map(head.screens.map((s) => [s.id, s]));
+  const nameIn = (run, id) => (run === head ? headById.get(id) : baseById.get(id));
+  const wayTo = (b) => {
+    const label = b.path.at(-1)?.label || '';
+    const parent = baseById.get(b.parent);
+    const hp = parent ? [...baseOf].find(([, bs]) => bs.id === parent.id)?.[0] : null; // the head screen it was matched with
+    const out = { via: { screen: parent?.name || 'start', button: label } };
+    if (!hp) return { ...out, parentMissing: true };
+    const e = head.edges.find((x) => x.from === hp && (x.action?.label || '') === label);
+    const hs = headById.get(hp);
+    if (!e && hs?.left?.includes(label)) return { ...out, notTapped: true, leftOut: 'test mode' };
+    // the button is not on that screen any more (it was renamed, removed, or the screen is another one now)
+    if (!e && !(hs?.actions || []).some((a) => a.label === label)) return { ...out, gone: true, ...(hs && hs.name !== parent.name ? { nowName: hs.name } : {}) };
+    if (!e) return { ...out, notTapped: true };
+    const to = nameIn(head, e.to);
+    return { ...out, ledTo: to?.crash ? 'a crash' : to?.name || e.to };
+  };
+  for (const e of screens) {
+    if (e.status !== 'new') continue;
+    const h = headById.get(e.id);
+    const label = h?.path.at(-1)?.label || '';
+    const bp = baseOf.get(h?.parent);
+    e.via = { screen: headById.get(h?.parent)?.name || 'start', button: label };
+    const be = bp && base.edges.find((x) => x.from === bp.id && (x.action?.label || '') === label);
+    if (be) e.before = baseById.get(be.to)?.name || be.to;
+  }
   for (const b of base.screens) {
     if (used.has(b.id) || b.crash) continue;
     const id = `base-${b.id}`;
@@ -241,7 +273,9 @@ export function buildReport({ store, baseId, headId, cfg, allBoxes = false }) {
       : head.meta.stopped ? { status: 'skipped', reason: `not reached (${head.meta.stopped === 'time' ? 'time' : 'screen'} limit)`, notReached: true }
       : head.meta.status === 'failed' ? { status: 'skipped', reason: 'not reached (the run ended early)', notReached: true }
       : { status: 'bad', reason: 'unreachable' };
-    screens.push({ id, name: b.name, depth: b.depth, path: b.path.map((r) => r.label || r.type), elements: b.elements, ...gone, baseImg: img(baseId, b), headImg: null, diffImg: null, ratio: null, boxes: [], size: null });
+    const entry = { id, name: b.name, depth: b.depth, path: b.path.map((r) => r.label || r.type), elements: b.elements, ...gone, baseImg: img(baseId, b), headImg: null, diffImg: null, ratio: null, boxes: [], size: null };
+    if (gone.reason === 'unreachable') Object.assign(entry, wayTo(b));
+    screens.push(entry);
   }
 
   // Buttons renamed, moved or removed, from the label and the place of every action. For a
@@ -289,6 +323,7 @@ export function buildReport({ store, baseId, headId, cfg, allBoxes = false }) {
     app: head.meta.app,
     appName: head.meta.appName || '',
     summary: { screens: screens.length, same: count('same'), changed: count('changed'), new: count('new'), bad: count('bad'), skipped: count('skipped'), notReached: screens.filter((s) => s.notReached).length },
+    learned: Object.keys(learned).length, // baseline screens with what changes by itself learned
     launchCrashes: { base: base.meta.launchCrashes || [], head: head.meta.launchCrashes || [] },
     ...(head.meta.nothingToTap ? { nothingToTap: head.meta.nothingToTap === 'inner' ? 'inner' : 'drawn' } : {}),
     ...(head.meta.status === 'failed' ? { headFailed: head.meta.error || 'the run ended early' } : {}),

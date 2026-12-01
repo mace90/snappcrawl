@@ -31,7 +31,7 @@ Use it whenever you changed an iOS app's UI, navigation, texts, layout or anythi
 3. Without baseRef, the first check of an app saves the baseline: make it from the code before your change.
 4. Read the verdict: passed, changes (review them), broken (crash or unreachable screen: almost always a bug you made). For each changed screen read texts and buttons; look at it with screen (head and diff images) when the words are not enough.
 5. Fix bugs and check again. Changes you intended: review approve. When the new state should be the reference: set_baseline.
-Never approve a crash or an unreachable screen you cannot explain. An area that changes on every run (animation, live data) can be ignored with ignore; better: check with learn: true on the same build as the baseline, which learns all of them at once.`;
+Every open screen has a cause (kind, confidence high/medium/low that it is a change of the app, why) and the result a trust level with reasons: with trust high and a cause you expected, decide; with low confidence or lower trust, look at the screen first. Never approve a crash or an unreachable screen you cannot explain. An area that changes on every run (animation, live data) can be ignored with ignore; better: check with learn: true on the same build as the baseline, which learns all of them at once.`;
 
 const str = (description) => ({ type: 'string', description });
 const num = (description) => ({ type: 'number', description });
