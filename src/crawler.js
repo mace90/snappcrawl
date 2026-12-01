@@ -124,7 +124,10 @@ const tabKey = (a) => `tab:${a.id || norm(a.label) || Math.round(a.x)}`;
 // best on a copy of a golden simulator.
 // (a word boundary is anything but a letter or a digit: "￼Hinzufügen" in Calendar has a symbol
 // placeholder, U+FFFC, right before the word)
-export const WRITES = /(^|[^\p{L}\p{N}])(neue?[rsnm]?|new|hinzufügen|add|erstellen|create|anlegen|verfassen|compose|senden|send|abschicken|teilen|share|posten|veröffentlichen|publish|hochladen|upload|löschen|delete|entfernen|remove|zurücksetzen|reset|speichern|save|abonnieren|subscribe)(?=$|[^\p{L}\p{N}])/iu;
+// Banking (a check of a banking app with a test account): money, orders, approvals and contracts
+// too. Whole words only, so a tab "Überweisungen" or "Freigaben" (a list) is still opened, the
+// button "Überweisen" or "Freigeben" is not.
+export const WRITES = /(^|[^\p{L}\p{N}])(neue?[rsnm]?|new|hinzufügen|add|erstellen|create|anlegen|verfassen|compose|senden|send|abschicken|teilen|share|posten|veröffentlichen|publish|hochladen|upload|löschen|delete|entfernen|remove|zurücksetzen|reset|speichern|save|abonnieren|subscribe|überweisen|überweisung|transfer|freigeben|freigabe|approve|autorisieren|authorize|bestätigen|confirm|ausführen|execute|kaufen|buy|verkaufen|sell|ordern?|handeln|trade|zahlen|bezahlen|pay|einzahlen|auszahlen|abheben|withdraw|deposit|investieren|invest|beantragen|apply|eröffnen|abschließen|unterschreiben|signieren|einlösen|redeem|aktivieren|activate|deaktivieren|deactivate)(?=$|[^\p{L}\p{N}])/iu;
 export const WRITE_SYMBOLS = /^(plus|plus\.circle(\.fill)?|plus\.app(\.fill)?|square\.and\.pencil|square\.and\.arrow\.up|trash(\.fill|\.circle(\.fill)?)?|paperplane(\.fill)?|arrow\.up\.circle\.fill|minus\.circle(\.fill)?|\+)$/i;
 // Lists whose rows are plain text (SwiftUI, iOS 26 Contacts: "John Appleseed" as StaticText,
 // 384 × 60 pt): full width, a row's height, a short label, at least two of the same size. A

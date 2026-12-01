@@ -22,7 +22,7 @@ import { startServer } from '../src/server.js';
 import { startMcp } from '../src/mcp.js';
 import { EXIT, summarize, summaryMarkdown } from '../src/summary.js';
 import { causeOf, incompleteOf } from '../src/causes.js';
-import { baselineLimits, checkResult } from '../src/check.js';
+import { baselineLimits, checkResult, dryRunResult } from '../src/check.js';
 import { learnVolatile, learnedOf } from '../src/learn.js';
 import { initAgents } from '../src/agents.js';
 import { buildApp, buildRef, installApp } from '../src/build.js';
@@ -99,8 +99,10 @@ ${t.bold('Crawl options')}
   --label <text>              tag the run, e.g. v2.4.0
   --max-depth <n>  --max-screens <n>  --minutes <n>
   --mfa <none|totp|prompt|manual>
+  --dry-run                   read the start screen only and list what a crawl would tap and leave alone · nothing tapped
   --explore                   may create, send and delete (a mind map of everything); by default a crawl
-                              is a test and leaves buttons like "New …", "Add", "+", "Send", "Delete" alone
+                              is a test and leaves buttons like "New …", "Add", "+", "Send", "Delete",
+                              "Überweisen", "Freigeben", "Kaufen", "Bestätigen" alone
   --no-follow                 explore freely; by default a run with a baseline repeats it first
                               (its screens in its order, a tap that lands elsewhere tried once more)
   --intro <keep|skip|fresh>   screens an app shows only on its first start (default: like the baseline, else keep)
@@ -194,6 +196,7 @@ const { values: opt, positionals: pos } = parseArgs({
     name: { type: 'string' },
     explore: { type: 'boolean' },
     learn: { type: 'boolean' },
+    'dry-run': { type: 'boolean' },
   },
 });
 
@@ -291,6 +294,23 @@ function printReport(r) {
   const ign = r.screens.filter((x) => x.ignored?.length);
   if (ign.length) say(`\n  ${t.gray(`left out of the pixel comparison: ${ign.map((x) => `${x.name} (${x.ignored.some((a) => !a) ? 'all' : `${x.ignored.length} area${x.ignored.length === 1 ? '' : 's'}`})`).join(', ')} · snappcrawl ignore`)}`);
   say(`\n  ${t.gray('review:')} snappcrawl  ${t.gray('(web UI) · or')} snappcrawl review\n`);
+}
+
+// --dry-run: what a check would tap on the start screen and what it leaves alone; the run is
+// deleted, it is no baseline and no comparison.
+function printDryRun(atlas) {
+  const r = dryRunResult(atlas);
+  try {
+    control.deleteRun(store, atlas.meta.id);
+  } catch {}
+  process.exitCode = r.verdict === 'dry-run' ? 0 : 1;
+  if (opt.json) return emit(r);
+  if (r.verdict !== 'dry-run') return void process.stderr.write(t.errorBlock(Object.assign(new Error(r.error), { expected: true })));
+  t.title('dry run', `${r.screen} · ${r.mode} mode · nothing tapped`);
+  const rows = [...r.wouldTap.map((l) => [t.green('would tap'), l]), ...r.leftAlone.testMode.map((l) => [t.yellow('test mode'), l]), ...r.leftAlone.blocklist.map((l) => [t.red('blocklist'), l])];
+  rows.length ? t.table(rows, { head: ['', 'button'] }) : say(t.gray('  nothing to tap on it'));
+  for (const n of r.next) say(`  ${t.gray('·')} ${n}`);
+  say();
 }
 
 // What is learned for a baseline (src/learn.js), as a table.
@@ -478,6 +498,11 @@ const commands = {
     if (opt.scroll || opt['scroll-pages']) cfg.crawl.scroll = true;
     if (opt['scroll-pages']) cfg.crawl.maxScrollPages = Number(opt['scroll-pages']);
     if (opt.against) cfg.crawl.against = opt.against;
+    // --dry-run: the start screen only, nothing tapped, nothing kept
+    if (opt['dry-run']) {
+      if (opt.then || opt.learn || opt['base-ref']) throw expected('--dry-run looks at the start screen of one app · leave out --then, --learn and --base-ref');
+      Object.assign(cfg.crawl, { maxDepth: 0, maxScreens: 1, follow: false });
+    }
     if (opt.then && opt.against) throw expected('--then crawls the baseline app itself · leave out --against');
     if (opt.then === cfg.app.bundleId) throw expected('--then needs another bundle id than --bundle · to compare one app with itself, crawl it twice');
     if (opt.then && cfg.crawl.reinstall) throw expected('--reinstall installs one build · with --then use --intro fresh, each app is reset before its run');
@@ -557,6 +582,7 @@ const commands = {
       t.setStatus('');
       rl.close();
     }
+    if (opt['dry-run']) return printDryRun(atlas);
     if (atlas.meta.status !== 'done') {
       const needs = String(atlas.meta.error || '').startsWith(NEEDS_INPUT);
       process.exitCode = needs ? EXIT.input : 1;

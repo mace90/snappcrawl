@@ -45,6 +45,8 @@ export const DEFAULTS = {
       'log out', 'logout', 'sign out', 'abmelden',
       'delete account', 'konto löschen',
       'buy', 'kaufen', 'purchase', 'pay now', 'jetzt zahlen', 'kauf abschließen',
+      // never, also not with --explore: what leaves a (test) account unusable for the next run
+      'sperren', 'lock card', 'freeze card', 'kündigen', 'terminate', 'konto schließen', 'konto auflösen', 'close account', 'widerrufen', 'revoke',
     ],
   },
   diff: {

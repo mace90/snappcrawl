@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Safe with banking apps
+- Test mode leaves money, orders, approvals and contracts alone too: *Überweisen, Freigeben, Bestätigen, Ausführen, Kaufen, Verkaufen, Order, Zahlen, Beantragen, Eröffnen, Abschließen, Unterschreiben, Aktivieren* and the English words. Whole words, so the lists *Überweisungen* and *Freigaben* are still opened.
+- Never tapped, also with `--explore`: what leaves a test account unusable for the next run (*Karte sperren, kündigen, Konto schließen, widerrufen*, *lock card, close account, revoke* …).
+- `--dry-run` (MCP `dryRun: true`): start the app, log in, read the start screen, list what a crawl would tap and what it leaves alone; nothing tapped, nothing kept.
+- Every check result has `leftAlone`: the buttons left alone on purpose (test mode, blocklist), with their screen.
+
 ### What a change most likely is
 - Every open screen in the result (MCP, `--json`, Markdown) has a `cause`: `kind` (crash, known-crash, navigation, unreachable, new-screen, text, buttons, layout, visual, volatile-likely, noise-likely, device), `confidence` (high, medium, low: that it is a change of the app), `why` in one sentence with the names and labels, and all `signals`. From what was measured, no model. `causes` counts them.
 - `trust` for the whole result (high, medium, low) with its reasons: the run ended early, only the start screen, a crash while starting, another device size, screens not reached, likely noise, pixel-only changes without anything learned.

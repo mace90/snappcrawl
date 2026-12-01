@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { promisify } from 'node:util';
-import { baselineLimits, checkResult, thumbnail } from './check.js';
+import { baselineLimits, checkResult, dryRunResult, thumbnail } from './check.js';
 import * as control from './control.js';
 import { crawl } from './crawler.js';
 import { buildReport } from './diff.js';
@@ -82,6 +82,7 @@ export const TOOLS = [
         intro: { type: 'string', enum: ['keep', 'skip', 'fresh'], description: 'screens shown only on the first start' },
         scroll: { type: 'boolean', description: 'scroll long screens page by page: tap what is below the fold, compare the whole page (slower; default: as in the baseline)' },
         explore: { type: 'boolean', description: 'also tap what creates, sends or deletes (New, Add, +, Send, Delete) for a full map; default: as in the baseline, else a test that changes no data' },
+        dryRun: { type: 'boolean', description: 'read the start screen only (after a login), tap nothing and keep nothing: what a check would tap there and what it leaves alone (test mode: money, orders, approvals, new entries; blocklist: card locks, cancellations). For a first look at an app' },
         learn: { type: 'boolean', description: 'the app is the same build as the baseline: what differs changed by itself (a clock, live data, an animation) and is learned, so later checks leave it out. No baseline yet: two runs, the first becomes the baseline. The result lists what was learned and screens reached by one run only (unstable)' },
         wait: num('seconds to wait for the result before answering with the progress (default 45)'),
       },
@@ -181,12 +182,14 @@ export function startMcp({ cfg, store, version = '', input = process.stdin, outp
     const building = a.build || a.baseRef;
     if (building && a.then) throw new Error('build crawls one app · with two builds side by side install both, then use then');
     if (a.learn && a.then) throw new Error('learn compares one build with itself · leave out then');
+    if (a.dryRun && (a.then || a.learn || a.baseRef)) throw new Error('dryRun looks at the start screen of one app · leave out then, learn and baseRef');
     if (!run.app.bundleId && !building) throw new Error('which app? · pass bundleId (list_apps shows them) or set app.bundleId in snappcrawl.config.json');
     // like the baseline, so its screens are all within reach; else a quick first map
     const lim = baselineLimits(store, a.then ? run.app.bundleId : run.crawl.against || run.app.bundleId) || {};
     Object.assign(run.crawl, { maxScreens: a.maxScreens || lim.maxScreens || 40, maxDepth: a.maxDepth || lim.maxDepth || 4, timeLimitMin: a.minutes || lim.timeLimitMin || 10, maxPerList: lim.maxPerList || 0, scroll: a.scroll ?? !!lim.scroll, maxScrollPages: lim.maxScrollPages || 5, mode: a.explore != null ? (a.explore ? 'explore' : 'test') : lim.mode || run.crawl.mode || 'test' });
     if (lim.prefer?.length) run.crawl.prefer = lim.prefer;
     if (a.intro) run.crawl.intro = a.intro;
+    if (a.dryRun) Object.assign(run.crawl, { maxDepth: 0, maxScreens: 1, follow: false });
     if ([...jobs.values()].some((j) => j.running)) throw new Error('a check is already running · check_status or stop it first');
     const platform = a.device ? 'ios-device' : 'ios-sim';
     const udid = a.device || a.udid || (cfg.device.platform === platform ? cfg.device.udid : '');
@@ -247,6 +250,13 @@ export function startMcp({ cfg, store, version = '', input = process.stdin, outp
           pair = await crawlPair({ driverFor: (b) => (b === run.app.bundleId ? driver : driverFactory({ platform, udid, bundleId: b, wdaUrl: wdaUrl() })), cfg: run, store, io, base: run.app.bundleId, head: a.then, label: a.label || 'agent' });
           atlas = pair.head || pair.base;
         } else atlas = await crawl({ driver, cfg: run, store, io, label: a.label || 'agent' });
+        if (a.dryRun) {
+          job.result = dryRunResult(atlas);
+          try {
+            control.deleteRun(store, atlas.meta.id);
+          } catch {}
+          return;
+        }
         job.result = checkResult({ atlas, pair, store, cfg: run, learn: !!a.learn });
         if (a.learn && job.result.verdict === 'baseline') {
           io.log('INFO', 'baseline saved · the same build once more, to learn what changes by itself');

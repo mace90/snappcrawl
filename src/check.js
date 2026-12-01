@@ -53,6 +53,28 @@ export function checkResult({ atlas, pair = null, store, cfg, learn = false }) {
   return summarize(report, store);
 }
 
+// A dry run (CLI --dry-run, MCP dryRun): the start screen only, nothing tapped (a login is filled
+// in, it is not a tap of the app's buttons). What a check would tap there, and what it leaves alone:
+// in test mode what would change data (money, orders, approvals, new entries …), always what is on
+// the blocklist (a card lock, a cancellation …). For a first look at an app before a real run.
+export function dryRunResult(atlas) {
+  const s = atlas.screens[0];
+  if (atlas.meta.status !== 'done' || !s) return { verdict: 'error', app: atlas.meta.app, error: atlas.meta.error || 'the start screen was not read' };
+  const label = (a) => a.label || a.id || a.type;
+  return {
+    verdict: 'dry-run',
+    app: atlas.meta.app,
+    mode: atlas.meta.limits?.mode || 'test',
+    screen: s.name,
+    wouldTap: s.actions.map(label),
+    leftAlone: { testMode: s.left || [], blocklist: s.blocked || [] },
+    next: [
+      `On "${s.name}" a check would tap ${s.actions.length} button${s.actions.length === 1 ? '' : 's'} and leave ${(s.left || []).length + (s.blocked || []).length} alone. Nothing was tapped and nothing is kept: this was only a look.`,
+      'A button that must never be tapped: --block "<word>" (crawl.blocklist, any mode). A run that may change data: --explore (blocklist still applies).',
+    ],
+  };
+}
+
 // The limits of the app's baseline run: a check with smaller ones would miss its screens.
 export function baselineLimits(store, app) {
   const id = store.baselineFor(app);
