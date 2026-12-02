@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Faster per screen
+- Reduce Motion is on in every copy of the golden simulator: transitions are short cross-fades.
+- On an iPhone, WebDriverAgent no longer waits for the app to be idle before each read (`waitForIdleTimeout`, `animationCoolOffTimeout` 0, `shouldWaitForQuiescence` off). It asks for a system alert once after each tap instead of before every read. The log reminds you to switch on Reduce Motion on the iPhone.
+- After a tap that lands exactly on a screen already kept, with its buttons in their places (going back, a tab), the first read is taken. A second read is no longer needed. Reads are 150 ms apart instead of a third of `settleMs`.
+- The end of every run says where its time went (`time · … elements … wait … screenshot`); `atlas.json` keeps it as `meta.timing`.
+
 ### PIN pads the crawl did not see
 - An app that opens with its own number pad is unlocked with the PIN from the settings, also when the screen does not say PIN (*Willkommen zurück*). With a PIN set, every number pad gets it; without one, a pad that says *Code*, *Passwort* or *Entsperren* pauses for you.
 - Number pads drawn by hand count: keys that are texts or plain views, and keys without a label named by their id (`pinpad.key_5`). Ten digits with 1–9 laid out in three rows and three columns, so calendar days are no pad.

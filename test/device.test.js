@@ -113,6 +113,12 @@ test('ios-device: a full crawl through WebDriverAgent', async () => {
       assert.equal(atlas.screens.filter((s) => s.crash).length, 1);
       assert.ok(!app.taps.includes('Abmelden'));
       assert.ok(!app.taps.includes('Hidden'), 'invisible elements are never tapped');
+      // no waiting for an idle app before each read (the crawl reads until two reads agree)
+      assert.ok(wda.sessionCaps.every((c) => c.shouldWaitForQuiescence === false));
+      if (!legacy) assert.deepEqual(wda.settings.at(-1), { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 });
+      // the alert is asked for once after a move, not before every read
+      const count = (r) => wda.calls.filter((c) => c === r).length;
+      assert.ok(count('GET /session/:id/alert/text') < count('GET /session/:id/source') * 0.7, `${count('GET /session/:id/alert/text')} alert checks for ${count('GET /session/:id/source')} reads`);
     } finally {
       await wda.close();
     }

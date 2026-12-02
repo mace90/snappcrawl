@@ -9,7 +9,12 @@ import { fileHasScrollBar } from './scrollbar.js';
 import { EDGE, contentBottom, fixedOverlays, floatingTop, mayScroll, shiftBetween, stitch } from './scroll.js';
 import { comparePng } from './diff.js';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// where a run's time goes: per driver call and waiting, in ms (atlas.meta.timing)
+let timing = null;
+const sleep = (ms) => {
+  if (timing && ms > 0) timing.wait = (timing.wait || 0) + ms;
+  return new Promise((r) => setTimeout(r, ms));
+};
 
 const TAPPABLE = /^(button|cell|link|tab|tabbarbutton|menuitem|checkbox)$/i;
 const BACK = /^(back|zurück|close|schließen|cancel|abbrechen|done|fertig)$/i;
@@ -240,11 +245,23 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   let lastObs = null;
   const MOVES = new Set(['tap', 'swipe', 'launch', 'type', 'alertAction', 'activate', 'resetData', 'reinstall']);
   const raw = driver;
+  timing = {};
   driver = new Proxy(raw, {
     get(t, k) {
       const v = Reflect.get(t, k);
       if (typeof v !== 'function') return v;
-      return MOVES.has(k) ? (...a) => (moves++, v.apply(t, a)) : v.bind(t);
+      return (...a) => {
+        if (MOVES.has(k)) moves++;
+        const t0 = Date.now();
+        const r = v.apply(t, a);
+        if (!r || typeof r.then !== 'function') return r;
+        const add = () => {
+          const m = (timing[k] ??= { n: 0, ms: 0 });
+          m.n++;
+          m.ms += Date.now() - t0;
+        };
+        return r.then((x) => (add(), x), (e) => (add(), Promise.reject(e)));
+      };
     },
   });
 
@@ -338,9 +355,13 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     await settle();
   }
 
+  // WebDriverAgent asks for a system alert in a call of its own: once after each move (a tap, a
+  // launch) and then at most every 2 s, not before every read
+  let alertSeen = { moves: -1, at: 0 };
   const observe = async () => {
     for (let i = 0; ; i++) {
-      if (driver.alert && i < 3) {
+      if (driver.alert && i < 3 && (alertSeen.moves !== moves || Date.now() - alertSeen.at > 2000)) {
+        alertSeen = { moves, at: Date.now() };
         const a = await driver.alert().catch(() => null);
         if (a && isPermissionAlert(a.buttons)) {
           await answerAlert(a);
@@ -368,10 +389,12 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   // places. So the layout is compared: type, position and size of every element (2 pt grid),
   // without texts, so a changing feed text or clock does not count as movement.
   const layout = (els) => els.map((e) => `${e.type}@${Math.round(e.x / 2)},${Math.round(e.y / 2)},${Math.round(e.w / 2)},${Math.round(e.h / 2)}`).sort().join('|');
-  async function observeSettled() {
-    let o = await observe();
+  // between two reads: short, a read itself takes a few hundred ms (more on an iPhone)
+  const POLL = Math.min(150, c.settleMs / 3);
+  async function observeSettled(first = null) {
+    let o = first || (await observe());
     for (let i = 0; i < 5; i++) {
-      await sleep(c.settleMs / 3);
+      await sleep(POLL);
       const n = await observe();
       const still = layout(n.els) === layout(o.els);
       o = n;
@@ -386,8 +409,18 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   // (the app asks its server first) is not taken for a tap that did nothing.
   async function afterTap(before) {
     const t0 = Date.now();
-    await sleep(c.settleMs / 3);
-    let n = await observeSettled();
+    await sleep(POLL);
+    const first = await observe();
+    // exactly a screen already kept, and not the one before the tap (going back, a tab): it is
+    // there and complete, a second read would only say so again. Mid-transition both screens
+    // are listed, so this is never the case while the screen still moves.
+    // Its buttons must also be where they were kept: a screen still sliding in (no Reduce Motion)
+    // can already be listed alone, at other places.
+    const k = before && first.fp !== before.fp && byFp.get(first.fp);
+    const placed = (a) => first.els.some((e) => (e.label || '') === (a.label || '') && (e.id || '') === (a.id || '') && Math.abs(e.x + e.w / 2 - a.x) <= 4 && Math.abs(e.y + e.h / 2 - a.y) <= 4);
+    const fixed = k?.actions?.filter((a) => !a.page && Number.isFinite(a.x));
+    if (k && !k.crash && first.els.length > 2 && fixed?.length && fixed.every(placed)) return first;
+    let n = await observeSettled(first);
     const left = c.settleMs - (Date.now() - t0);
     if (left > 0 && before && layout(n.els) === layout(before.els)) {
       await sleep(left);
@@ -1266,8 +1299,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
         if (!back) break;
         const before = o;
         await tapEl(back);
-        await settle();
-        o = await observeSettled();
+        o = await afterTap(before);
         if (is(o, s)) return o;
         if (o.fp === before.fp) break; // going back did nothing: restart
       }
@@ -1307,8 +1339,10 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     log('INFO', `device ${driver.name} · ${driver.runtime} · ${driver.udid}`);
     if (driver.copied) {
       atlas.meta.device.golden = driver.copied.udid; // the run started from its state
-      log('INFO', `a fresh copy of the golden simulator · deleted after the run`);
+      log('INFO', `a fresh copy of the golden simulator · reduce motion on · deleted after the run`);
     }
+    // an iPhone's settings cannot be changed from here: Reduce Motion is switched on by hand
+    if (driver.platform === 'ios-device') log('INFO', 'faster on an iPhone with Reduce Motion on: Settings > Accessibility > Motion (Einstellungen > Bedienungshilfen > Bewegung)');
     try {
       atlas.meta.appName = (await driver.listApps()).find((a) => a.bundleId === cfg.app.bundleId)?.name || '';
     } catch {}
@@ -1560,8 +1594,11 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     await driver.release?.().catch((e) => log('WARN', `the copy of the golden simulator was not deleted · ${e.message}`));
     atlas.meta.finished = new Date().toISOString();
     atlas.meta.durationMs = Date.now() - started;
+    atlas.meta.timing = Object.fromEntries(Object.entries(timing).map(([k, v]) => [k, typeof v === 'number' ? { ms: v } : v]).sort((a, b) => b[1].ms - a[1].ms));
     save();
   }
+  const top = Object.entries(atlas.meta.timing).slice(0, 5).map(([k, v]) => `${k} ${(v.ms / 1000).toFixed(1)} s${v.n ? ` (${v.n}×)` : ''}`);
+  if (top.length) log('INFO', `time · ${(atlas.meta.durationMs / 1000).toFixed(0)} s in all · ${top.join(' · ')}`);
   const once = atlas.screens.filter((s) => s.oneTime).length;
   if (once && atlas.meta.intro === 'keep') log('INFO', `${once} one-time screen${once === 1 ? '' : 's'} (app intro) · a later run will not see ${once === 1 ? 'it' : 'them'} · --intro fresh shows the intro in every run, --intro skip leaves it out`);
   const crashes = atlas.screens.filter((s) => s.crash).length;

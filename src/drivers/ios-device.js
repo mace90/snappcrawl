@@ -157,9 +157,14 @@ export class Wda {
 
   async session(caps = {}) {
     if (this.sid && !Object.keys(caps).length) return this.sid;
+    caps = { shouldWaitForQuiescence: false, ...caps };
     const json = await this.req('POST', '/session', { capabilities: { alwaysMatch: caps, firstMatch: [{}] }, desiredCapabilities: caps }, { timeout: 60_000 });
     this.sid = json.sessionId || json.value?.sessionId;
     if (!this.sid) throw new Error('WebDriverAgent did not return a session id');
+    // By default every read of the screen first waits until the app is idle and its animations
+    // have cooled off (up to seconds on a screen with a spinner or a live clock). The crawl reads
+    // until two reads agree anyway, so it does not wait twice. An older WDA without settings: as it was.
+    await this.value('POST', `/session/${this.sid}/appium/settings`, { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } }, { timeout: 10_000 }).catch(() => {});
     return this.sid;
   }
 
