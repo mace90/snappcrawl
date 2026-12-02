@@ -303,6 +303,8 @@ How it fits together: `devicectl` (part of Xcode) finds the iPhone and lists its
 
 Screenshots from real devices are in device pixels (2x or 3x); the status bar height is measured through WDA and masked in diffs at the right pixel size.
 
+**Faster on the iPhone: turn on Reduce Motion** (Settings → Accessibility → Motion → Reduce Motion). A push or a sheet then becomes a short cross-fade, and the crawl waits less after each tap. snappcrawl cannot switch it on an iPhone, so the log reminds you. WebDriverAgent is told not to wait for an idle app before each read; the crawl reads until two reads agree anyway.
+
 ### Troubleshooting the iPhone
 
 - **`No iPhone connected`**: unlock the phone, tap Trust, try another cable or port. `xcrun devicectl list devices` should list it.
@@ -417,7 +419,7 @@ snappcrawl check --bundle com.example.app  # runs on a fresh copy of it, deleted
 ```
 
 - **Prepared once.** `golden create` copies a simulator you have set up (the app installed, its intro done, permissions decided) to *snappcrawl golden iPhone 17 Pro*, starts it once and makes it the default device. To change it later: `snappcrawl golden open`, change what every run should start with, `snappcrawl golden close`.
-- **A copy per crawl.** A simulator whose name starts with *snappcrawl golden* is never crawled itself. Each crawl clones it (about 8 s), boots the copy (about 45 s) and deletes it at the end, whatever the run did there. Copies left by a crawl that was killed are deleted by the next one.
+- **A copy per crawl.** A simulator whose name starts with *snappcrawl golden* is never crawled itself. Each crawl clones it (about 8 s), boots the copy (about 45 s) and deletes it at the end, whatever the run did there. Copies left by a crawl that was killed are deleted by the next one. Reduce Motion is switched on in the copy, so transitions are short cross-fades.
 - **Builds.** `--build`, the MCP `check` with `build` and `--reinstall` install into the copy; the golden simulator stays as it was prepared. `snappcrawl golden install <App.app>` puts a build into the golden simulator itself.
 - **Everywhere.** It is a simulator like the others: the web UI and the MCP tools use a copy when you pick it. Your own simulators are crawled as before.
 

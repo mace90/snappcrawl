@@ -116,6 +116,19 @@ export async function removeStaleCopies() {
   return stale.length;
 }
 
+// Reduce Motion on a run's copy (Settings > Accessibility > Motion): a push or a sheet becomes a
+// short cross-fade, so a screen stands still sooner and the crawl waits less after every tap.
+// The copy is deleted after the run; the golden simulator is not changed.
+export async function reduceMotion(udid) {
+  try {
+    await sh('xcrun', ['simctl', 'spawn', udid, 'defaults', 'write', 'com.apple.Accessibility', 'ReduceMotionEnabled', '-bool', 'true']);
+    await sh('xcrun', ['simctl', 'spawn', udid, 'notifyutil', '-p', 'com.apple.accessibility.reduce.motion.status']);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class IosSimulator {
   constructor({ udid = 'booted', bundleId } = {}) {
     this.platform = 'ios-sim';
@@ -184,6 +197,7 @@ export class IosSimulator {
     try {
       await sh('xcrun', ['simctl', 'boot', udid]);
       await sh('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 240_000 });
+      await reduceMotion(udid);
       for (const app of this.apps) await sh('xcrun', ['simctl', 'install', udid, app], { timeout: 240_000 });
     } catch (e) {
       await this.release();

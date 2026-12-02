@@ -12,6 +12,8 @@ export async function startFakeWda({ app = new FakeApp(), legacy = false, action
   // halfLocked: only reading the screen fails; status, activeAppInfo and the rest still answer
   const state = { locked: false, halfLocked: false };
   const calls = [];
+  const settings = []; // POST /appium/settings bodies
+  const sessionCaps = [];
   let sid = null;
   let n = 0;
   const shotFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'snappcrawl-wda-')), 'shot.png');
@@ -60,8 +62,13 @@ export async function startFakeWda({ app = new FakeApp(), legacy = false, action
     switch (route) {
       case 'GET /status':
         return ok({ ready: true, message: 'WebDriverAgent is ready to accept commands', state: 'success', os: { name: 'iOS', version: '26.2' }, ios: { ip: '10.0.0.7' }, build: { version: legacy ? '4.10.0' : '9.14.1' } });
+      case 'POST /session/:id/appium/settings':
+        if (legacy) return unknown();
+        settings.push(body.settings);
+        return ok(body.settings);
       case 'POST /session':
         sid = `S${++n}`;
+        sessionCaps.push(body.capabilities?.alwaysMatch || {});
         if (body.capabilities?.alwaysMatch?.bundleId) await app.launch();
         return send(res, 200, { value: { sessionId: sid, capabilities: {} }, sessionId: sid });
       case 'GET /session/:id/source':
@@ -125,6 +132,8 @@ export async function startFakeWda({ app = new FakeApp(), legacy = false, action
     port,
     app,
     calls,
+    settings,
+    sessionCaps,
     dropSession: () => (sid = 'gone'),
     lock: () => (state.locked = true),
     halfLock: () => (state.halfLocked = true),
