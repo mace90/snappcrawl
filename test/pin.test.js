@@ -62,3 +62,31 @@ test('pin: none configured → you are asked to enter it', async () => {
   assert.equal(app.pinFails, 0);
   assert.ok(logs.some((m) => /PIN screen detected\. Enter the PIN on the device \(or set auth\.pin/.test(m)));
 });
+
+test('pin: an app that opens with its own number pad, the screen without the word PIN', async () => {
+  const app = new FakeApp({ pin: { code: '2468', pad: true, start: true, title: 'Willkommen zurück' } });
+  const { atlas, logs, asks } = await run(app, '2468');
+  assert.equal(atlas.meta.status, 'done');
+  assert.ok(app.pinOk > 0 && app.pinFails === 0, 'unlocked with the PIN from the settings');
+  assert.equal(asks.length, 0);
+  assert.ok(logs.some((m) => m === 'pin screen · tapping 4 digits on the number pad'));
+  assert.ok(!names(atlas).includes('Willkommen zurück'), 'the lock is not crawled as a screen');
+  assert.ok(names(atlas).includes('Mitteilungen'), 'the app behind it is crawled');
+});
+
+test('pin: keys drawn by hand (texts, not buttons) or named only by their id', async () => {
+  for (const pin of [{ keys: 'StaticText', title: 'Code eingeben' }, { ids: true, keys: 'Other' }]) {
+    const app = new FakeApp({ pin: { code: '0815', pad: true, start: true, ...pin } });
+    const { atlas, asks } = await run(app, '0815');
+    assert.equal(atlas.meta.status, 'done');
+    assert.ok(app.pinOk > 0 && app.pinFails === 0, JSON.stringify(pin));
+    assert.equal(asks.length, 0);
+  }
+});
+
+test('pin: a number pad without the word PIN and no PIN set → you are asked only when it says code', async () => {
+  const app = new FakeApp({ pin: { code: '0815', pad: true, start: true, title: 'Code eingeben' } });
+  const { asks } = await run(app, '', { ask: () => void (app.overlay = null) });
+  assert.ok(asks.length >= 1, 'asked to unlock it');
+  assert.equal(app.pinFails, 0, 'no digit guessed');
+});

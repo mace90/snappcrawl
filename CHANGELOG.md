@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### PIN pads the crawl did not see
+- An app that opens with its own number pad is unlocked with the PIN from the settings, also when the screen does not say PIN (*Willkommen zurück*). With a PIN set, every number pad gets it; without one, a pad that says *Code*, *Passwort* or *Entsperren* pauses for you.
+- Number pads drawn by hand count: keys that are texts or plain views, and keys without a label named by their id (`pinpad.key_5`). Ten digits with 1–9 laid out in three rows and three columns, so calendar days are no pad.
+
 ### Guide for people who don't code
 - `docs/anleitung.html`: a guide in German for testers and product people. It covers what snappcrawl can do today, what is needed, the install, a quick and a thorough test with the values for the fields, and how to read the result. It is kept up to date with every feature.
 

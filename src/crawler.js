@@ -17,6 +17,10 @@ const SUBMIT = /^(log ?in|sign ?in|anmelden|einloggen|continue|weiter|next|submi
 const OTP = /(code|otp|2fa|one[- ]?time|verification|bestätigung)/i;
 const PIN = /\b(pin|passcode|geheimzahl|zugangscode|sicherheitscode|entsperrcode|app[- ]?code)\b/i;
 const DIGIT = /^\s*(\d)(\s+[a-z+]*)?\s*$/i; // "5", or "5 JKL" on a phone-style keypad
+// a key of an app's own number pad without a label, named by its id: "key_5", "pinpad.digit5", "Ziffer 5"
+const DIGIT_ID = /(?:^|[^a-z\d])(?:key|digit|ziffer|taste|num(?:ber)?|button|btn|pad)[^a-z\d]?(\d)$/i;
+// what a lock screen with a number pad says when it does not say PIN
+const PAD_WORDS = /\b(code|passwort|password|kennwort|entsperren|unlock|freischalten)\b/i;
 
 const isText = (e) => /statictext/i.test(e.type);
 const isField = (e) => /textfield|textview|searchfield/i.test(e.type);
@@ -422,20 +426,40 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   // A PIN prompt: the app's own number pad (buttons 0–9) or the system number pad (keys 0–9),
   // or a field, on a screen that says PIN (passcode, Geheimzahl, …), or a number pad next to a
   // secure field. A form with a user name and a password is a login, not a PIN.
+  // The keys may be buttons, keys, or (an app's own pad drawn by hand) texts, cells or plain views;
+  // labelled with their digit or, unlabelled, named by their id. Ten digits laid out as a pad (1–9
+  // in three rows and three columns), so a calendar's day numbers or a list of digits are no pad.
+  const digitOf = (e) => {
+    if (!e.enabled || isField(e) || /^(application|window|image)$/i.test(e.type)) return null;
+    return DIGIT.exec(e.label || '')?.[1] ?? (e.label ? null : DIGIT_ID.exec(e.id || '')?.[1] ?? null);
+  };
   const keypadOf = (els) => {
     const pad = new Map();
     for (const e of els) {
-      const d = /^(button|key)$/i.test(e.type) && e.enabled ? DIGIT.exec(e.label)?.[1] : null;
-      if (d && !pad.has(d)) pad.set(d, e);
+      const d = digitOf(e);
+      if (d === null) continue;
+      const had = pad.get(d);
+      // a button or key over a text with the same digit (a key with its label inside)
+      if (!had || (!/^(button|key)$/i.test(had.type) && /^(button|key)$/i.test(e.type))) pad.set(d, e);
     }
-    return pad.size === 10 ? pad : null;
+    if (pad.size !== 10) return null;
+    const mid = (e, k) => e[k] + e[k === 'x' ? 'w' : 'h'] / 2;
+    const lines = (k) => {
+      const v = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => mid(pad.get(String(d)), k)).sort((a, b) => a - b);
+      return v.filter((x, i) => i === 0 || x - v[i - 1] > 8).length;
+    };
+    return lines('x') === 3 && lines('y') === 3 ? pad : null;
   };
   const pinField = (els) => els.find((e) => isSecure(e) || (isField(e) && PIN.test(`${e.label} ${e.value} ${e.id}`)));
+  // A number pad is a PIN prompt when the screen says PIN (or code, password, unlock …), has a
+  // secure field, or when a PIN is set for this run: then any number pad gets it, also one on a
+  // screen that says only "Willkommen zurück".
   const isPin = (els) => {
     if (els.some(isSecure) && els.some((e) => isField(e) && !isSecure(e))) return false;
-    const says = els.some((e) => PIN.test(`${e.label} ${e.value || ''} ${e.id || ''}`));
+    const says = (re) => els.some((e) => re.test(`${e.label} ${e.value || ''} ${e.id || ''}`));
     const pad = keypadOf(els);
-    return says ? !!(pad || pinField(els)) : !!pad && els.some(isSecure);
+    if (says(PIN)) return !!(pad || pinField(els));
+    return !!pad && (els.some(isSecure) || says(PAD_WORDS) || !!String(auth.pin ?? '').trim());
   };
   const isLogin = (els) => els.some(isSecure) && !isPin(els);
   const isOtp = (els) => !isLogin(els) && !isPin(els) && els.some((e) => isField(e) && OTP.test(`${e.label} ${e.value} ${e.id}`));
