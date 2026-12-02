@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Guide for people who don't code
+- `docs/anleitung.html`: a guide in German for testers and product people. It covers what snappcrawl can do today, what is needed, the install, a quick and a thorough test with the values for the fields, and how to read the result. It is kept up to date with every feature.
+
 ### Safe with banking apps
 - Test mode leaves money, orders, approvals and contracts alone too: *Überweisen, Freigeben, Bestätigen, Ausführen, Kaufen, Verkaufen, Order, Zahlen, Beantragen, Eröffnen, Abschließen, Unterschreiben, Aktivieren* and the English words. Whole words, so the lists *Überweisungen* and *Freigaben* are still opened.
 - Never tapped, also with `--explore`: what leaves a test account unusable for the next run (*Karte sperren, kündigen, Konto schließen, widerrufen*, *lock card, close account, revoke* …).

@@ -112,6 +112,8 @@ git clone https://github.com/mace90/snappcrawl && cd snappcrawl
 npm install && npm link
 ```
 
+For colleagues who don't use a terminal every day: [docs/anleitung.html](docs/anleitung.html) is a step-by-step guide in German (what it can do, what is needed, installing, a quick and a thorough test, reading the result). Open it in a browser.
+
 ## Try it without a simulator
 
 ```bash
