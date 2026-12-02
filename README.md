@@ -546,9 +546,15 @@ export SNAPPCRAWL_PIN="0815"
 
 Or `"pin": "env:SNAPPCRAWL_PIN"` in `auth` of `snappcrawl.config.json` (always as a string in quotes, so a leading zero stays), or the *pin* field in the web UI under **Setup → Login** (sent to the local server only, never written to disk). There is no command-line option, so the PIN does not end up in your shell history. The log only shows the number of digits.
 
-A screen counts as a PIN prompt when it says *PIN*, *Passcode*, *Geheimzahl*, *Zugangscode*, *Sicherheitscode* (or similar) and has a number pad or an input field, or when it has a number pad next to a secure field. A form with a user name and a password is a login, not a PIN. How it is entered:
+A screen counts as a PIN prompt when:
 
-- **Number pad** (the app's own buttons 0–9, or the system number pad): the digits are tapped one by one.
+- it says *PIN*, *Passcode*, *Geheimzahl*, *Zugangscode*, *Sicherheitscode* (or similar) and has a number pad or an input field;
+- it has a number pad and says *Code*, *Passwort*, *Kennwort* or *Entsperren*, or has a secure field;
+- **a PIN is set and the screen has a number pad**, whatever it says (*Willkommen zurück*).
+
+A form with a user name and a password is a login, not a PIN. A number pad is ten keys 0–9 with 1–9 in three rows and three columns, so day numbers in a calendar are not one. The keys may be buttons, the system number pad, or the app's own pad drawn by hand (texts or plain views); a key without a label counts when its id ends in its digit (`pinpad.key_5`, `digit5`). How it is entered:
+
+- **Number pad:** the digits are tapped one by one.
 - **Input field:** the field is tapped and the PIN typed.
 - No automatic send: a button like *OK*, *Weiter* or *Bestätigen* is tapped afterwards.
 - A second prompt that looks different (*Confirm your PIN*) gets the PIN once more.

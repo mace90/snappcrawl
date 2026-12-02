@@ -51,6 +51,10 @@ const WIRE = { transfers: 'settings', profile2: 'profile', news: 'home', splash:
 //   changes: { screen: { label: { label, y, to } } }  a button renamed, moved, or leading elsewhere
 //   pin: { code, pad }         an app lock on every start: a number pad (pad: true, sends on the
 //                              last digit) or a secure field with "Weiter"; a wrong PIN is counted
+//        start: true           the lock comes first, before any login (an app that opens with it)
+//        title: '…'            what the pad screen says (default "Gib deine PIN ein")
+//        keys: 'StaticText'    the type of the pad's keys (an app's own pad drawn by hand)
+//        ids: true             keys without a label, named only by their id ("pinpad.key_5")
 //   textList: true             the rows of the long list are plain text (StaticText, full width), like
 //                              the contacts list of iOS 26
 //   late: n                    after each start "Profil" on home comes only after n reads (a toolbar
@@ -140,7 +144,7 @@ export class FakeApp {
     this.fields = {};
     this.overlay = this.onboarding && !this.onboarded ? 'welcome' : this.consent && !this.consentDecision ? 'consent' : this.sheet === 'always' || (this.sheet && !this.sheetsShown) ? 'sheet' : null;
     if (this.overlay === 'sheet') this.sheetsShown++;
-    if (!this.overlay && this.pin && this.loggedIn) this.overlay = 'pin';
+    if (!this.overlay && this.pin && (this.loggedIn || this.pin.start)) this.overlay = 'pin';
     this.pinTyped = '';
     this.pickerIn = 0;
     this.lateReads = this.late; // late: "Profil" on home only after this many reads of home
@@ -207,8 +211,9 @@ export class FakeApp {
     if (this.overlay === 'welcome') return [appEl, text('Willkommen bei Pulse', 200), btn('Loslegen', 700)];
     if (this.overlay === 'pin') {
       if (!this.pin.pad) return [appEl, text('Bitte PIN eingeben', 120), { ...btn('PIN', 200, 'SecureTextField'), value: '•'.repeat(this.pinTyped.length) }, btn('Weiter', 300)];
-      const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d, i) => ({ ...btn(d, 400 + Math.floor(i / 3) * 80), x: i === 9 ? 160 : 40 + (i % 3) * 120, w: 80, h: 70 }));
-      return [appEl, text('Gib deine PIN ein', 120), text('•'.repeat(this.pinTyped.length) || ' ', 200), ...keys];
+      const p = this.pin;
+      const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d, i) => ({ ...btn(p.ids ? '' : d, 400 + Math.floor(i / 3) * 80, p.keys || 'Button'), id: p.ids ? `pinpad.key_${d}` : '', digit: d, x: i === 9 ? 160 : 40 + (i % 3) * 120, w: 80, h: 70 }));
+      return [appEl, text(p.title || 'Gib deine PIN ein', 120), text('•'.repeat(this.pinTyped.length) || ' ', 200), ...keys];
     }
     if (this.overlay === 'consent') return [appEl, ...consentEls()];
     const s = SCREENS[this.screen];
@@ -259,8 +264,8 @@ export class FakeApp {
       return;
     }
     if (this.overlay === 'pin') {
-      if (this.pin.pad && /^\d$/.test(el.label)) {
-        this.pinTyped += el.label;
+      if (this.pin.pad && el.digit) {
+        this.pinTyped += el.digit;
         if (this.pinTyped.length === this.pin.code.length) this.checkPin();
       } else if (el.type === 'SecureTextField') this.focus = 'pin';
       else if (el.label === 'Weiter') this.checkPin();
