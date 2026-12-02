@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>snappcrawl Anleitung</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* LAYOUT: one reading column like a manual; the app's own look: black, greys, white; colour only for status. */
+:root{
+  color-scheme:dark;
+  --bg:#0a0a0a;--s1:#0f0f0f;--s2:#151515;--line:#222;--line2:#2e2e2e;
+  --fg:#ededed;--mut:#8f8f8f;--dim:#5a5a5a;
+  --ok:#3fb950;--chg:#d29922;--new:#58a6ff;--bad:#f85149;
+  --sans:Geist,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--bg);color:var(--fg)}
+body{margin:0;font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 64px}
+:focus-visible{outline:1px solid var(--fg);outline-offset:2px}
+a{color:var(--fg);text-underline-offset:3px;text-decoration-color:var(--dim)}
+.wrap{max-width:760px;margin:0 auto}
+header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;min-height:56px;border-bottom:1px solid var(--line);margin-bottom:48px}
+.brand{display:flex;align-items:center;gap:10px;font:500 14px var(--mono)}
+.brand small{color:var(--dim);font-size:12px}
+nav.toc{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px}
+nav.toc a{color:var(--mut);text-decoration:none}
+nav.toc a:hover{color:var(--fg)}
+h1{font:600 clamp(28px,5vw,40px)/1.15 var(--sans);letter-spacing:-.025em;margin:0 0 16px;text-wrap:balance}
+.lead{color:var(--mut);font-size:17px;max-width:62ch;margin:0}
+section.part{padding-top:56px;margin-top:56px;border-top:1px solid var(--line)}
+.eyebrow{font:500 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 10px}
+h2{font:600 22px/1.25 var(--sans);letter-spacing:-.015em;margin:0 0 12px;text-wrap:balance}
+h3{font:600 15px/1.4 var(--sans);margin:0 0 6px}
+p{margin:0 0 12px;max-width:65ch}
+.mut{color:var(--mut)}
+code,.k{font-family:var(--mono);font-size:13px}
+.k{display:inline-block;padding:0 6px;border:1px solid var(--line2);border-radius:4px;background:var(--s2);white-space:nowrap}
+.btnlike{display:inline-block;padding:0 8px;border-radius:5px;background:var(--fg);color:var(--bg);font:500 12px/20px var(--sans);white-space:nowrap}
+.btnghost{display:inline-block;padding:0 8px;border-radius:5px;border:1px solid var(--line2);font:500 12px/18px var(--sans);white-space:nowrap}
+
+/* what it is: two columns, can / cannot */
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:20px}
+.cols>div{background:var(--s1);padding:18px 20px}
+.cols ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.cols li{display:grid;grid-template-columns:14px 1fr;gap:10px;font-size:14px}
+.dot{width:8px;height:8px;border-radius:50%;margin-top:7px}
+.d-ok{background:var(--ok)}.d-dim{background:var(--dim)}.d-chg{background:var(--chg)}.d-new{background:var(--new)}.d-bad{background:var(--bad)}
+
+/* needs: table-like rows */
+.need{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:20px}
+.need>div{display:grid;grid-template-columns:150px 1fr;gap:16px;padding:14px 18px;border-top:1px solid var(--line);background:var(--s1)}
+.need>div:first-child{border-top:0}
+.need b{font-weight:500}
+.need .tag{font:500 11px var(--mono);color:var(--dim);letter-spacing:.06em;text-transform:uppercase;display:block;margin-top:2px}
+
+/* steps: a real order */
+ol.steps{list-style:none;margin:24px 0 0;padding:0;display:grid;gap:28px;counter-reset:s}
+ol.steps>li{display:grid;grid-template-columns:36px 1fr;gap:14px;counter-increment:s}
+ol.steps>li::before{content:counter(s,decimal-leading-zero);font:500 12px/24px var(--mono);color:var(--dim);border-top:1px solid var(--line2);padding-top:2px}
+ol.steps p{font-size:14px}
+
+/* commands */
+.cmd{display:flex;align-items:stretch;border:1px solid var(--line2);border-radius:6px;background:var(--s2);margin:8px 0 6px;overflow:hidden}
+.cmd pre{margin:0;padding:10px 12px;font:13px/1.6 var(--mono);overflow-x:auto;flex:1;white-space:pre}
+.cmd pre .c{color:var(--dim)}
+.cmd button{flex:none;border:0;border-left:1px solid var(--line2);background:none;color:var(--mut);font:500 12px var(--sans);padding:0 14px;cursor:pointer}
+.cmd button:hover{color:var(--fg)}
+.cmd button.done{color:var(--ok)}
+.note{font-size:13px;color:var(--mut);border-left:1px solid var(--line2);padding:2px 0 2px 12px;margin:10px 0 0;max-width:65ch}
+
+/* tabs of the app */
+.tabsrow{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:20px 0 0;overflow-x:auto}
+.tabsrow span{font-size:13px;padding:10px 12px;color:var(--mut);border-bottom:1px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabsrow span.on{color:var(--fg);border-color:var(--fg)}
+.tabdesc{display:grid;grid-template-columns:repeat(2,1fr);gap:20px 28px;margin-top:20px}
+.tabdesc p{font-size:14px;color:var(--mut);margin:0}
+
+/* recipes: quick vs thorough */
+.recipes{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
+.recipe{border:1px solid var(--line2);border-radius:8px;background:var(--s1);padding:20px;display:flex;flex-direction:column;gap:14px}
+.recipe header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.recipe .time{font:500 12px var(--mono);color:var(--mut)}
+.recipe p{font-size:14px;color:var(--mut);margin:0}
+.fields{display:grid;gap:0;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.fields div{display:grid;grid-template-columns:1fr auto;gap:12px;padding:8px 12px;border-top:1px solid var(--line);font-size:13px;background:var(--bg)}
+.fields div:first-child{border-top:0}
+.fields span:first-child{color:var(--mut)}
+.fields span:last-child{font-family:var(--mono);text-align:right;font-variant-numeric:tabular-nums}
+.recipe .go{font-size:13px}
+
+/* status legend */
+.legend{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:20px}
+.legend div{background:var(--s1);padding:14px 16px;font-size:13px}
+.legend b{display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px;margin-bottom:4px}
+.legend b .dot{margin:0}
+.legend span{color:var(--mut)}
+
+/* faq */
+details{border-top:1px solid var(--line);padding:14px 0}
+details:last-of-type{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;font-weight:500;list-style:none;display:flex;justify-content:space-between;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-family:var(--mono);color:var(--dim)}
+details[open] summary::after{content:"−"}
+details p{font-size:14px;color:var(--mut);margin:10px 0 0}
+
+dl.words{display:grid;grid-template-columns:140px 1fr;gap:10px 20px;margin:20px 0 0;font-size:14px}
+dl.words dt{font-family:var(--mono);font-size:13px}
+dl.words dd{margin:0;color:var(--mut)}
+
+footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);font-size:12px;color:var(--dim);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+
+@media (max-width:640px){
+  .cols,.recipes,.tabdesc{grid-template-columns:1fr}
+  .legend{grid-template-columns:1fr 1fr}
+  .need>div{grid-template-columns:1fr;gap:4px}
+  dl.words{grid-template-columns:1fr;gap:2px}
+  dl.words dd{margin-bottom:10px}
+  ol.steps>li{grid-template-columns:1fr;gap:6px}
+  header.top{margin-bottom:32px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+<header class="top">
+  <span class="brand"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="1" width="6" height="6" fill="#ededed"/><rect x="11" y="1" width="6" height="6" fill="none" stroke="#ededed"/><rect x="11" y="11" width="6" height="6" fill="none" stroke="#ededed"/><path d="M7 4h4M14 7v4" stroke="#5a5a5a"/></svg>snappcrawl <small>Anleitung · v0.4.0</small></span>
+  <nav class="toc" aria-label="Inhalt">
+    <a href="#was">Was es kann</a><a href="#brauchst">Was du brauchst</a><a href="#installieren">Installieren</a><a href="#testen">Testen</a><a href="#ergebnis">Ergebnis lesen</a><a href="#fragen">Fragen</a>
+  </nav>
+</header>
+
+<h1>Deine iOS-App testen, ohne ein Testskript zu schreiben</h1>
+<p class="lead">snappcrawl tippt sich selbst durch eine iPhone-App, macht von jedem Bildschirm ein Foto und merkt sich, wie die Bildschirme zusammenhängen. Kommt eine neue Version, vergleicht es jeden Bildschirm mit der alten und zeigt dir genau, was sich verändert hat.</p>
+
+<section class="part" id="was">
+  <p class="eyebrow">Überblick</p>
+  <h2>Wofür du es heute nutzen kannst</h2>
+  <p>Stell es dir wie einen sehr geduldigen Tester vor: Er tippt jeden Knopf an, den er findet, fotografiert, was danach kommt, und vergleicht beim nächsten Mal Foto für Foto.</p>
+  <div class="cols">
+    <div>
+      <h3>Das geht</h3>
+      <ul>
+        <li><i class="dot d-ok"></i><span>iOS-Apps im Simulator auf dem Mac testen</span></li>
+        <li><i class="dot d-ok"></i><span>iOS-Apps auf einem echten iPhone testen, per USB-Kabel</span></li>
+        <li><i class="dot d-ok"></i><span>Zwei Versionen einer App Bildschirm für Bildschirm vergleichen</span></li>
+        <li><i class="dot d-ok"></i><span>Login mit Benutzername, Passwort, PIN und Bestätigungscode</span></li>
+        <li><i class="dot d-ok"></i><span>Jede Änderung ansehen und annehmen oder ablehnen</span></li>
+        <li><i class="dot d-ok"></i><span>Einen Bericht als Datei exportieren und weitergeben</span></li>
+      </ul>
+    </div>
+    <div>
+      <h3>Das geht noch nicht</h3>
+      <ul>
+        <li><i class="dot d-dim"></i><span>Android-Apps</span></li>
+        <li><i class="dot d-dim"></i><span>Windows-Rechner (es braucht einen Mac)</span></li>
+        <li><i class="dot d-dim"></i><span>Webseiten im Browser</span></li>
+        <li><i class="dot d-dim"></i><span>Knöpfe, die für die Bedienungshilfen (VoiceOver) unsichtbar sind: Die findet es nicht</span></li>
+        <li><i class="dot d-dim"></i><span>Prüfen, ob eine Rechnung oder ein Betrag fachlich stimmt</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="part" id="brauchst">
+  <p class="eyebrow">Vorbereitung</p>
+  <h2>Was du brauchst</h2>
+  <p>Einmal einrichten dauert etwa eine Stunde, das meiste davon ist der Download von Xcode.</p>
+  <div class="need">
+    <div><div><b>Ein Mac</b><span class="tag">Pflicht</span></div><div class="mut">macOS 14 oder neuer. Mit Administrator-Rechten, denn zwei Befehle brauchen dein Mac-Passwort.</div></div>
+    <div><div><b>Xcode</b><span class="tag">Pflicht</span></div><div class="mut">Kostenlos im Mac App Store, Version 16 oder neuer. Bringt den iPhone-Simulator mit. Rund 10 GB groß.</div></div>
+    <div><div><b>Homebrew</b><span class="tag">Pflicht</span></div><div class="mut">Ein Installationsprogramm für Werkzeuge auf dem Mac, von <a href="https://brew.sh" target="_blank" rel="noopener">brew.sh</a>.</div></div>
+    <div><div><b>Node.js</b><span class="tag">Pflicht</span></div><div class="mut">Version 20 oder neuer, von <a href="https://nodejs.org" target="_blank" rel="noopener">nodejs.org</a> (die Version mit „LTS“).</div></div>
+    <div><div><b>Die App</b><span class="tag">Pflicht</span></div><div class="mut">Eine Testversion der App, die getestet werden soll. Für den Simulator als <code>.app</code>-Datei, die dir das Entwicklungsteam gibt. Auf dem iPhone reicht die installierte Testversion.</div></div>
+    <div><div><b>Testzugang</b><span class="tag">Wenn die App einen Login hat</span></div><div class="mut">Benutzername und Passwort eines Testkontos, nie ein echtes Konto.</div></div>
+    <div><div><b>iPhone und Kabel</b><span class="tag">Nur für echte Geräte</span></div><div class="mut">Ein iPhone mit USB-Kabel, auf dem der Entwicklermodus eingeschaltet ist, und eine Apple-ID in Xcode. snappcrawl führt dich durch die Schritte.</div></div>
+  </div>
+</section>
+
+<section class="part" id="installieren">
+  <p class="eyebrow">Einmalig</p>
+  <h2>Installieren</h2>
+  <p>Alle Befehle tippst du im <b>Terminal</b> ein (Programme → Dienstprogramme → Terminal). Einfügen, Enter drücken, warten, bis wieder eine leere Zeile erscheint.</p>
+  <ol class="steps">
+    <li><div>
+      <h3>Xcode einrichten</h3>
+      <p>Xcode aus dem App Store installieren und einmal öffnen. Dann diese zwei Befehle. Sie fragen nach deinem Mac-Passwort; beim Tippen erscheinen keine Zeichen, das ist normal.</p>
+      <div class="cmd"><pre>sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -license accept</pre><button type="button">Kopieren</button></div>
+    </div></li>
+    <li><div>
+      <h3>Werkzeuge für den Simulator</h3>
+      <p>Damit snappcrawl im Simulator tippen und lesen kann. Nach dem letzten Befehl das Terminal schließen und neu öffnen.</p>
+      <div class="cmd"><pre>brew tap facebook/fb
+brew install idb-companion
+brew install pipx && pipx ensurepath
+pipx install fb-idb</pre><button type="button">Kopieren</button></div>
+      <p class="note">Fragt Homebrew, ob du „facebook/fb“ vertrauen willst, bestätige mit <code>brew trust facebook/fb</code>.</p>
+    </div></li>
+    <li><div>
+      <h3>snappcrawl installieren</h3>
+      <div class="cmd"><pre>npm i -g github:mace90/snappcrawl</pre><button type="button">Kopieren</button></div>
+    </div></li>
+    <li><div>
+      <h3>Prüfen, ob alles da ist</h3>
+      <p>Dieser Befehl geht eine Liste durch und repariert, was fehlt, Schritt für Schritt. Vor jeder Änderung fragt er dich.</p>
+      <div class="cmd"><pre>snappcrawl setup</pre><button type="button">Kopieren</button></div>
+      <p class="note">Ein <span style="color:var(--ok)">✓</span> heißt fertig, ein <span style="color:var(--bad)">✗</span> heißt, da fehlt noch etwas. „ai notes“ und „config“ sind freiwillig und dürfen offen bleiben.</p>
+    </div></li>
+    <li><div>
+      <h3>Öffnen</h3>
+      <p>Ab jetzt reicht dieser eine Befehl. Er öffnet snappcrawl im Browser unter <code>localhost:4747</code>. Das Terminal-Fenster muss offen bleiben, solange du arbeitest.</p>
+      <div class="cmd"><pre>snappcrawl</pre><button type="button">Kopieren</button></div>
+      <p class="note">Nur ausprobieren, ohne Simulator und ohne eigene App: <code>snappcrawl demo</code> und danach <code>snappcrawl</code>. Dann siehst du zwei Beispiel-Läufe einer erfundenen App.</p>
+    </div></li>
+  </ol>
+</section>
+
+<section class="part" id="oberflaeche">
+  <p class="eyebrow">Im Browser</p>
+  <h2>Die vier Reiter oben</h2>
+  <div class="tabsrow" aria-hidden="true"><span class="on">Setup</span><span>Run</span><span>Compare</span><span>Settings</span></div>
+  <div class="tabdesc">
+    <div><h3>Setup</h3><p>Hier startest du einen neuen Test: Gerät wählen, App wählen, Login eintragen, auf <span class="btnlike">Start crawl</span> klicken.</p></div>
+    <div><h3>Run</h3><p>Hier siehst du live zu, wie snappcrawl tippt. Die Bildschirme erscheinen als Karte, die Pfeile zeigen, welcher Knopf wohin führt.</p></div>
+    <div><h3>Compare</h3><p>Hier liegt das Ergebnis: alte und neue Version nebeneinander, mit allen Unterschieden markiert.</p></div>
+    <div><h3>Settings</h3><p>Freiwillig. Prüft dein System und kann eine KI anbinden, die jede Änderung in einem Satz beschreibt.</p></div>
+  </div>
+</section>
+
+<section class="part" id="testen">
+  <p class="eyebrow">Testen</p>
+  <h2>Schnell oder gründlich</h2>
+  <p>Beide Wege starten im Reiter <b>Setup</b>. Zuerst wählst du unter <b>01 Device</b> den Simulator oder dein iPhone, unter <b>02 App</b> die App aus der Liste und trägst unter <b>03 Login</b> den Testzugang ein. Der Unterschied liegt in <b>04 Limits and interruptions</b>.</p>
+  <div class="recipes">
+    <article class="recipe">
+      <header><h3>Schnelltest</h3><span class="time">etwa 5 Minuten</span></header>
+      <p>Die wichtigsten Bildschirme direkt nach dem Start. Gut, um zu sehen, ob die App überhaupt läuft und sich die Hauptseiten verändert haben.</p>
+      <div class="fields">
+        <div><span>max depth</span><span>3</span></div>
+        <div><span>max screens</span><span>20</span></div>
+        <div><span>minutes</span><span>5</span></div>
+        <div><span>max per list</span><span>2</span></div>
+        <div><span>mode</span><span>test</span></div>
+      </div>
+      <p class="go">Dann <span class="btnlike">Start crawl</span></p>
+    </article>
+    <article class="recipe">
+      <header><h3>Gründlicher Test</h3><span class="time">20 bis 60 Minuten</span></header>
+      <p>Möglichst viele Bildschirme, auch tief in Menüs und lange Seiten bis unten. Für einen Test vor einer Veröffentlichung.</p>
+      <div class="fields">
+        <div><span>max depth</span><span>8</span></div>
+        <div><span>max screens</span><span>200</span></div>
+        <div><span>minutes</span><span>60</span></div>
+        <div><span>scroll long screens</span><span>3</span></div>
+        <div><span>mode</span><span>test</span></div>
+      </div>
+      <p class="go">Dann <span class="btnlike">Start crawl</span></p>
+    </article>
+  </div>
+  <p class="note">Immer <b>mode: test</b> lassen. Dann tippt snappcrawl nichts an, das Daten ändert: kein Senden, Löschen, Bezahlen, Überweisen, Bestellen. Wörter wie „Abmelden“ oder „Karte sperren“ tippt es nie an. Eigene Wörter, die tabu sind, trägst du unter <b>blocklist</b> ein.</p>
+
+  <h3 style="margin-top:36px">Zwei Versionen vergleichen</h3>
+  <ol class="steps" style="margin-top:12px">
+    <li><div><p><b>Erster Test mit der alten Version.</b> Der allererste Lauf einer App wird automatisch die <i>Baseline</i>, also die Vorlage, mit der alles Spätere verglichen wird.</p></div></li>
+    <li><div><p><b>Neue Version installieren</b>, im Simulator über den Reiter Setup oder auf dem iPhone wie gewohnt.</p></div></li>
+    <li><div><p><b>Nochmal testen</b>, mit denselben Einstellungen. Das Ergebnis steht danach im Reiter <b>Compare</b>. Der Haken <i>Follow the baseline</i> sorgt dafür, dass die neue Version denselben Weg geht wie die alte.</p></div></li>
+  </ol>
+  <p class="note">Zeigt eine Uhrzeit, ein Datum oder ein Live-Kurs bei jedem Lauf etwas anderes, markiert snappcrawl das als Änderung. Dafür gibt es einen Lernlauf mit derselben Version: <code>snappcrawl check --bundle &lt;app&gt; --learn</code>. Danach werden solche Stellen übersprungen und gestrichelt angezeigt.</p>
+</section>
+
+<section class="part" id="ergebnis">
+  <p class="eyebrow">Auswerten</p>
+  <h2>Das Ergebnis lesen</h2>
+  <p>Im Reiter <b>Compare</b> hat jeder Bildschirm eine Farbe:</p>
+  <div class="legend">
+    <div><b><i class="dot d-ok"></i>Gleich</b><span>Nichts verändert.</span></div>
+    <div><b><i class="dot d-chg"></i>Geändert</b><span>Text, Knopf oder Aussehen anders.</span></div>
+    <div><b><i class="dot d-new"></i>Neu</b><span>Gab es vorher nicht.</span></div>
+    <div><b><i class="dot d-bad"></i>Kaputt</b><span>Absturz oder nicht mehr erreichbar.</span></div>
+  </div>
+  <ol class="steps">
+    <li><div><h3>Bildschirm anklicken</h3><p>Rechts siehst du, was sich geändert hat, in Worten: welcher Text neu ist, welcher fehlt, welcher Knopf umbenannt wurde.</p></div></li>
+    <li><div><h3>Bilder ansehen</h3><p>Oben über den Bildern umschalten: <span class="btnghost">side by side</span> zeigt alt und neu nebeneinander, <span class="btnghost">pixel diff</span> färbt nur die Unterschiede ein.</p></div></li>
+    <li><div><h3>Entscheiden</h3><p><span class="btnlike">Approve</span> heißt: so gewollt. <span class="btnghost">Reject</span> heißt: das ist ein Fehler. <span class="btnghost">Next open →</span> springt zur nächsten offenen Änderung.</p></div></li>
+    <li><div><h3>Bericht teilen</h3><p>Über <span class="btnghost">Export</span> lädst du eine Zusammenfassung als Datei herunter, zum Beispiel für das Ticket oder das Entwicklungsteam.</p></div></li>
+  </ol>
+  <p class="note">Ändert sich etwas, das sich immer bewegt, etwa eine Animation, kannst du es mit <span class="btnghost">Ignore an area</span> einrahmen. Dann wird diese Stelle künftig übersprungen.</p>
+</section>
+
+<section class="part" id="fragen">
+  <p class="eyebrow">Wenn etwas hakt</p>
+  <h2>Häufige Fragen</h2>
+  <details><summary>Es wurde nur der Startbildschirm getestet</summary><p>Dann sind die Knöpfe der App für die Bedienungshilfen unsichtbar, und snappcrawl kann sie nicht finden. Das kann nur das Entwicklungsteam beheben, indem es den Knöpfen Namen gibt. snappcrawl schreibt den genauen Hinweis in das Ergebnis.</p></details>
+  <details><summary>Der Login klappt nicht</summary><p>Lass den Haken bei „If automatic login fails, pause and let me log in on the device“ gesetzt. Dann wartet snappcrawl, du meldest dich selbst an, und es macht danach weiter. Codes per SMS oder E-Mail fragt es im Browser ab.</p></details>
+  <details><summary>Mein iPhone wird nicht erkannt</summary><p>Kabel prüfen, iPhone entsperren und „Diesem Computer vertrauen“ bestätigen. Dann im Reiter Setup auf <span class="btnlike">Set up WebDriverAgent</span> klicken. Was auf dem iPhone oder in Xcode zu tun ist, wird dort Schritt für Schritt beschrieben.</p></details>
+  <details><summary>Ist das bei einer Banking-App sicher?</summary><p>Im Modus „test“ tippt snappcrawl nichts an, das Geld bewegt, Aufträge erteilt oder etwas freigibt. Karte sperren, Konto kündigen und Abmelden sind immer gesperrt. Wer vorher sehen will, was getippt würde, macht einen Probelauf: <code>snappcrawl crawl --dry-run --bundle &lt;app&gt;</code>. Der liest nur den Startbildschirm und tippt nichts an. Trotzdem immer nur mit Testkonten arbeiten.</p></details>
+  <details><summary>Ein Bildschirm ist als geändert markiert, obwohl nichts anders ist</summary><p>Meist sind es Uhrzeiten, Datumsangaben oder Bilder, die noch laden. Ein Lernlauf mit derselben Version blendet solche Stellen aus (siehe „Zwei Versionen vergleichen“). Einzelne Stellen kannst du mit „Ignore an area“ einrahmen.</p></details>
+  <details><summary>Wo liegen die Ergebnisse?</summary><p>Im Ordner <code>.snappcrawl</code> in dem Verzeichnis, in dem du <code>snappcrawl</code> gestartet hast. Ältere Läufe findest du im Reiter Run und kannst sie dort löschen.</p></details>
+
+  <h3 style="margin-top:36px">Begriffe</h3>
+  <dl class="words">
+    <dt>Crawl, Lauf</dt><dd>Ein Testdurchgang: snappcrawl tippt sich durch die App.</dd>
+    <dt>Baseline</dt><dd>Der Lauf, der als Vorlage gilt. Neue Läufe werden mit ihm verglichen.</dd>
+    <dt>Head</dt><dd>Der neue Lauf, der gerade verglichen wird.</dd>
+    <dt>Bundle ID</dt><dd>Der technische Name einer App, etwa <code>com.firma.app</code>. Steht in der App-Liste.</dd>
+    <dt>Simulator</dt><dd>Ein iPhone als Programm auf dem Mac, Teil von Xcode.</dd>
+  </dl>
+</section>
+
+<footer><span>snappcrawl v0.4.0</span><span>Stand 2. Dezember 2026</span></footer>
+</div>
+
+<script>
+document.querySelectorAll('.cmd button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var pre = b.parentNode.querySelector('pre');
+    var t = pre.textContent;
+    function ok() { b.textContent = 'Kopiert'; b.classList.add('done'); setTimeout(function () { b.textContent = 'Kopieren'; b.classList.remove('done'); }, 1600); }
+    function sel() { var r = document.createRange(); r.selectNodeContents(pre); var s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Markiert'; }
+    try { navigator.clipboard.writeText(t).then(ok, sel); } catch (e) { sel(); }
+  });
+});
+</script>
+</body>
+</html>
