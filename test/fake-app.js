@@ -11,6 +11,7 @@ const btn = (label, y, type = 'Button') => ({ type, label, value: '', id: '', en
 const text = (label, y = 70) => ({ type: 'StaticText', label, value: '', id: '', enabled: true, x: 20, y, w: 200, h: 30 });
 const back = btn('Back', 50);
 
+const ITEMS = ['Beine', 'Arme', 'Bauch', 'Schultern', 'Brust', 'Ausdauer'];
 const SCREENS = {
   splash: { title: 'Pulse', els: [btn('Los geht’s', 700)], taps: { 'Los geht’s': (app) => (app.loggedIn ? 'home' : 'login') } },
   login: { title: 'Anmelden', login: true },
@@ -38,6 +39,11 @@ const SCREENS = {
 const WIRE = { transfers: 'settings', profile2: 'profile', news: 'home', splash: 'splash', login: 'login', home: 'home', workouts: 'workouts', detail: 'detail', player: 'player', profile: 'profile', edit: 'edit', settings: 'settings', notif: 'notif', otp: 'login' };
 
 // Optional real-world noise (all off by default):
+//   iosBack: true              the back button as an iPhone lists it through WebDriverAgent: labelled
+//                              with the title of the screen before, identifier "BackButton"
+//   items: n                   the workouts list has n entries, each opening a workout
+//   keyboard: true             the system keyboard is up on home (keys, dictation, the globe key)
+//   stuckFrom: n               from the n-th launch on the app does not come to the front
 //   sheet: 'first' | 'always'  an onboarding sheet ("Alles klar") over the start screen
 //   consent: true              a cookie banner until someone decides
 //   alert: true                a notification permission prompt when home appears
@@ -81,8 +87,8 @@ const sheetEls = () => [text('Neu: Watchlists', 300), text('Behalte deine Kurse 
 const consentEls = () => [text('Ihre Privatsphäre ist uns wichtig', 200), text('Wir verwenden Cookies, wenn Sie auf Alle akzeptieren tippen.', 260), btn('Alle akzeptieren', 600), btn('Alle ablehnen', 660), { ...btn('Datenschutzerklärung', 720, 'Link'), web: true }];
 
 export class FakeApp {
-  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [], launchFails = [], late = 0, clock = 0, bank = false } = {}) {
-    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch, launchFails, late, clock, bank });
+  constructor({ user = 'lena@pulse.app', pass = 'secret', secret = 'JBSWY3DPEHPK3PXP', sheet = false, consent = false, alert = false, external = false, ad = false, onboarding = false, feed = false, flaky = 0, extra = false, lag = 0, changes = {}, pin = null, restore = false, long = 0, dead = '', prefs = false, picker = 0, writer = false, textList = false, crashOnLaunch = [], launchFails = [], late = 0, clock = 0, bank = false, iosBack = false, items = 0, keyboard = false, stuckFrom = 0 } = {}) {
+    Object.assign(this, { user, pass, secret, sheet, consent, alertOn: alert, external, ad, onboarding, feed, flaky, extra, lag, changes, pin, restore, long, dead, prefs, picker, writer, textList, crashOnLaunch, launchFails, late, clock, bank, iosBack, items, keyboard, stuckFrom });
     this.done = []; // bank: what was done to the account
     this.launches = 0;
     this.crashedAt = 0; // crashOnLaunch: when the last start crashed
@@ -135,6 +141,8 @@ export class FakeApp {
       throw new Error('xcrun simctl launch → Command failed'); // launchFails: the command itself fails, once
     }
     if (this.crashOnLaunch.includes(++this.launches)) return void Object.assign(this, { running: false, crashedAt: Date.now() });
+    // running, but a system prompt keeps it from the front: the home screen shows
+    if (this.stuckFrom && this.launches >= this.stuckFrom) return void Object.assign(this, { running: true, front: 'home' });
     this.front = 'app';
     // restore: like iOS Settings, a logged-in app reopens on the screen it was left on
     const keep = this.restore && this.running && this.loggedIn && this.stack.length > 2;
@@ -203,7 +211,7 @@ export class FakeApp {
     return this.screenEls();
   }
   screenEls() {
-    if (!this.running) return [{ type: 'Application', label: 'SpringBoard', x: 0, y: 0, w: W, h: H, enabled: true, value: '', id: '' }];
+    if (!this.running || this.front === 'home') return [{ type: 'Application', label: 'SpringBoard', x: 0, y: 0, w: W, h: H, enabled: true, value: '', id: '' }];
     if (this.front === 'safari') return [{ type: 'Application', label: 'Safari', x: 0, y: 0, w: W, h: H, enabled: true, value: '', id: '' }, text('pulse.app'), { ...btn('pulse.app/help', 200, 'Link'), web: true }];
     const appEl = { type: 'Application', label: 'Pulse', x: 0, y: 0, w: W, h: H, enabled: true, value: '', id: '' };
     if (this.overlay === 'picker') return [appEl]; // another process's view: nothing of it in the tree
@@ -224,7 +232,13 @@ export class FakeApp {
       const ch = this.changes[this.screen] || {};
       const hidden = this.screen === 'home' && this.lateReads > 0 && this.lateReads-- > 0 ? 'Profil' : null;
       els.push(...s.els.filter((e) => e.label !== hidden).map((e) => (ch[e.label] ? { ...e, label: ch[e.label].label ?? e.label, y: ch[e.label].y ?? e.y, orig: e.label } : e)));
+      if (this.iosBack) {
+        const i = els.findIndex((e) => e.label === 'Back');
+        if (i >= 0) els[i] = { ...els[i], label: SCREENS[this.stack.at(-2)]?.title || 'Back', id: 'BackButton' };
+      }
     }
+    if (this.keyboard && this.screen === 'home') els.push({ ...btn('q', 600, 'Key'), w: 30 }, btn('Next keyboard', 650), btn('Dictate', 700));
+    if (this.items && this.screen === 'workouts') els.push(...Array.from({ length: this.items }, (_, i) => btn(`Workout ${ITEMS[i % ITEMS.length]}`, 320 + i * 60, 'Cell')));
     if (this.long && this.screen === 'home') els.push(btn('Alle Übungen', 480));
     if (this.screen === 'long') els.push(...this.longRows());
     if (this.prefs && this.screen === 'settings') els.push({ ...btn('Einheit', 400, 'Cell'), value: this.unit }, btn(`Farbe, ${this.color}`, 520, 'Cell'), { ...btn('Töne', 460, 'CheckBox'), value: this.sound ? '1' : '0' });
@@ -295,7 +309,8 @@ export class FakeApp {
       this.focus = el.type === 'SecureTextField' ? 'pass' : s.otp ? 'code' : 'user';
       return;
     }
-    if (el.label === 'Back') {
+    if (this.items && this.screen === 'workouts' && /^Workout [A-ZÄÖÜ]/.test(el.label)) return void this.stack.push('detail');
+    if (el.label === 'Back' || el.id === 'BackButton') {
       if (this.stack.length > 1) this.stack.pop();
       return;
     }

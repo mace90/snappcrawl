@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fewer restarts (from a real run of a banking app on an iPhone: 50 restarts with the PIN in 47 minutes)
+- The way back: an iPhone's back button is labelled with the title of the screen before ("Overview") and named `BackButton`. It is found by that name now and no longer tapped as a button of its own.
+- A screen of another tab is reached by tapping its tab instead of restarting the app. The start screen's tab counts too, although it is never tapped.
+- Lists: when the first two entries of a list (transactions, messages) open the same kind of screen, the rest of that list is left out (`crawl.maxSameItems`, `--same-items`, `0` = all). Entries the baseline tapped are still tapped.
+- The system keyboard is not the app: its keys, *Dictate* and *Next keyboard* are never tapped. Dictation opened a system prompt that ended that run.
+- An app that does not come to the front again in the middle of a run (a system prompt, a locked iPhone) ends the run with the screens it has, instead of failing it. What it did not reach is "not reached", not broken.
+- On an iPhone the system alert is asked for after a start, after a tap that changed nothing, and before the picture of a new screen. Before, it was asked before every read (602 calls, 4 minutes in that run).
+- Screen names: no accessibility identifiers (`AGREEMENTS_ACCESSIBILITY_IDENTIFIER`) or class names (`_TtGC7SwiftUI19UIHosting…`) from a navigation bar without a title.
+- The blocklist has the debug menu of a pre-release build: *Dev Tools, Developer Tools, Debug Menu*.
+
 ### Faster per screen
 - Reduce Motion is on in every copy of the golden simulator: transitions are short cross-fades.
 - On an iPhone, WebDriverAgent no longer waits for the app to be idle before each read (`waitForIdleTimeout`, `animationCoolOffTimeout` 0, `shouldWaitForQuiescence` off). It asks for a system alert once after each tap instead of before every read. The log reminds you to switch on Reduce Motion on the iPhone.

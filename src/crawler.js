@@ -58,10 +58,15 @@ function screenSize(els) {
  * A readable screen name, ignoring web content:
  * navigation bar title → a heading at the top → selected tab → first large text near the top → the action that led here.
  */
+// A name from code, not for people: an accessibility identifier ("AGREEMENTS_ACCESSIBILITY_IDENTIFIER",
+// "overview.screen") or a class name ("_TtGC7SwiftUI19UIHostingController…"), as a navigation bar
+// is named when it has no title
+const CODE_NAME = /^\S+$/;
+const isCodeName = (t) => !t || (CODE_NAME.test(t) && (/[_.]/.test(t) || /^_?\$?s?Tt[A-Z0-9]|UIHosting|Controller$/.test(t)));
 export function nameOf(els, size, via) {
   const own = els.filter((e) => !e.web);
-  const nav = own.find((e) => /navigationbar/i.test(e.type) && (e.label || e.id));
-  if (nav) return clip(nav.label || nav.id);
+  const nav = own.find((e) => /navigationbar/i.test(e.type) && [e.label, e.id].some((t) => !isCodeName(t)));
+  if (nav) return clip(isCodeName(nav.label) ? nav.id : nav.label);
   // iOS 26 lists a SwiftUI navigation title as a heading, not inside a navigation bar
   const heading = own.find((e) => /^heading$/i.test(e.type) && !e.tab && e.label.length > 1 && e.label.length <= 40 && e.y < size.h * 0.35);
   if (heading) return clip(heading.label);
@@ -117,12 +122,21 @@ const BAR_TYPES = { navigationbar: 'nav', tabbar: 'tab', toolbar: 'tool', segmen
 const barOf = (e) => e.bar || BAR_TYPES[String(e.type).toLowerCase()] || null;
 const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 // most of e lies in r (a row that only slides under a toolbar is not part of it)
+// the tabs of a tab bar: flagged by the driver, of a tab type, or buttons inside a tab bar
+const tabEls = (els) => {
+  const bars = els.filter((b) => barOf(b) === 'tab');
+  return els.filter((e) => e.tab || /^(tab|tabbarbutton)$/i.test(e.type) || (/button/i.test(e.type) && bars.some((b) => b !== e && within(e, b))));
+};
 const within = (e, r) => {
   const w = Math.min(e.x + e.w, r.x + r.w) - Math.max(e.x, r.x);
   const h = Math.min(e.y + e.h, r.y + r.h) - Math.max(e.y, r.y);
   return w > 0 && h > 0 && (w * h) / (e.w * e.h) >= 0.75;
 };
-const isBack = (e) => !!e.back || BACK.test(e.label);
+// A back button: its label, or (an iPhone through WebDriverAgent, where the back button is
+// labelled with the title of the screen before, "Overview") its identifier "BackButton"
+const BACK_ID = /^(back|backbutton|navigationbackbutton|nav[._-]?back|.*[._-]back(button)?)$/i;
+const KEYBOARD = /^(next keyboard|nächste tastatur|dictate|diktieren|dictation|diktierfunktion|emoji|hide keyboard|tastatur ausblenden)$/i;
+const isBack = (e) => !!e.back || BACK.test(e.label) || BACK_ID.test(e.id || '');
 // One key per tab across the whole run: the tab bar looks the same on every screen.
 const tabKey = (a) => `tab:${a.id || norm(a.label) || Math.round(a.x)}`;
 
@@ -175,6 +189,8 @@ function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPe
       continue;
     }
     if (isBack(e)) continue;
+    // the system keyboard is not the app: its keys, dictation (a system prompt) and the globe key
+    if (e.keyboard || /^key$/i.test(e.type) || KEYBOARD.test(e.label)) continue;
     if (!explore && writes(e)) {
       left.push(e.label || e.id);
       continue;
@@ -208,6 +224,8 @@ function actionsOf(els, size, blocklist, { webLinks = 'skip', prefer = [], maxPe
     return false;
   });
   for (const a of kept) {
+    // the list an item belongs to stays known for the run (crawl.maxSameItems), not saved
+    if (a._list) Object.defineProperty(a, 'list', { value: a._list, enumerable: false });
     delete a._rank;
     delete a._list;
   }
@@ -252,6 +270,7 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       if (typeof v !== 'function') return v;
       return (...a) => {
         if (MOVES.has(k)) moves++;
+        if (k === 'launch' || k === 'activate' || k === 'resetData' || k === 'reinstall') alertDue = true;
         const t0 = Date.now();
         const r = v.apply(t, a);
         if (!r || typeof r.then !== 'function') return r;
@@ -303,6 +322,10 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     return p;
   }
   const byFp = new Map();
+  // Tabs are tapped once per run: the first time shows where each one leads, after that the
+  // same tab on another screen only gets the known transition, without a tap. And the way back
+  // to a tab's screen is a tap on that tab, not a restart.
+  const tabs = new Map(); // tabKey → id of the screen it leads to, or null
   const byId = new Map();
   const names = new Map();
   const dismissWords = c.dismiss || DEFAULT_DISMISS;
@@ -355,13 +378,15 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     await settle();
   }
 
-  // WebDriverAgent asks for a system alert in a call of its own: once after each move (a tap, a
-  // launch) and then at most every 2 s, not before every read
-  let alertSeen = { moves: -1, at: 0 };
+  // WebDriverAgent asks for a system alert in a call of its own (about 0.4 s on an iPhone). A
+  // permission prompt comes after a start, or after a tap that opens the camera, the location …:
+  // it is asked for after a start, when a tap seems to have done nothing (the prompt is in the
+  // way), and before the picture of a new screen. Not before every read.
+  let alertDue = true;
   const observe = async () => {
     for (let i = 0; ; i++) {
-      if (driver.alert && i < 3 && (alertSeen.moves !== moves || Date.now() - alertSeen.at > 2000)) {
-        alertSeen = { moves, at: Date.now() };
+      if (driver.alert && i < 3 && alertDue) {
+        alertDue = false;
         const a = await driver.alert().catch(() => null);
         if (a && isPermissionAlert(a.buttons)) {
           await answerAlert(a);
@@ -422,9 +447,10 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     if (k && !k.crash && first.els.length > 2 && fixed?.length && fixed.every(placed)) return first;
     let n = await observeSettled(first);
     const left = c.settleMs - (Date.now() - t0);
-    if (left > 0 && before && layout(n.els) === layout(before.els)) {
-      await sleep(left);
-      n = await observeSettled();
+    if (before && layout(n.els) === layout(before.els)) {
+      alertDue = true; // nothing moved: a system prompt may be in the way
+      if (left > 0) await sleep(left);
+      if (left > 0 || driver.alert) n = await observeSettled();
     }
     return n;
   }
@@ -1018,6 +1044,15 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     const id = `s${String(atlas.screens.length).padStart(3, '0')}`;
     const file = `screens/${id}.png`;
     const shot = path.join(dir, file);
+    // a permission prompt over a new screen (the camera, the location): answered before its picture
+    if (driver.alert) {
+      const a = await driver.alert().catch(() => null);
+      if (a && isPermissionAlert(a.buttons)) {
+        await answerAlert(a);
+        const n = await observeSettled();
+        if (n.els.length && appLabel(n.els) === appLabel(o.els)) o = n;
+      }
+    }
     await steadyShot(shot, size);
     // read once more now that the picture is steady: a read just after a tap can still hold parts
     // of the screen before (its texts, its search bar), which would end up in this screen's texts
@@ -1072,6 +1107,10 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       }
     }
     const s = { id, name: uniqueName(names, nameOf(o.els, size, via)), fp: o.fp, sig: o.sig, depth, path: pathRefs, parent, screenshot: file, elements: o.els.length, size, actions, blocked, texts, textAt: [...textAt.values()] };
+    // the selected tab leads here (the first screen kept with it selected is the tab's own; the
+    // start screen's tab is never tapped): the way back to it, see goTo
+    const selTab = tabEls(o.els).find((e) => e.selected);
+    if (selTab && !tabs.has(tabKey(selTab))) tabs.set(tabKey(selTab), id);
     if (left.length) s.left = left; // test mode: would change data, not tapped
     const focus = dialogOf(o.els, size);
     if (focus && !pages.length) s.focus = focus;
@@ -1295,6 +1334,18 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
           }
           break; // off the path: restart
         }
+        // a tab of the tab bar that leads to a screen on the path (the deepest one): one tap there
+        const onPath = (e) => (e.selected ? -1 : steps.findIndex((x) => x.id === tabs.get(tabKey(e))));
+        const tab = backs < 3 ? tabEls(o.els).filter((e) => onPath(e) >= 0).sort((a, b) => onPath(b) - onPath(a))[0] : null;
+        if (tab) {
+          const before = o;
+          await tapEl(tab);
+          o = await afterTap(before);
+          log('STEP', `back to ${byId.get(tabs.get(tabKey(tab))).id} through the tab "${clip(tab.label || tab.id, 40)}"`);
+          if (is(o, s)) return o;
+          if (o.fp === before.fp) break;
+          continue;
+        }
         const back = backs < 3 && o.els.find((e) => /button/i.test(e.type) && isBack(e));
         if (!back) break;
         const before = o;
@@ -1387,10 +1438,14 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
       for (let i = 1; i < queue.length; i++) if (before(queue[i], queue[b])) b = i;
       return queue.splice(b, 1)[0];
     };
-    // Tabs are tapped once per run: the first time shows where each one leads, after that
-    // the same tab on another screen only gets the known transition, without a tap.
-    const tabs = new Map(); // tabKey → id of the screen it leads to, or null
-    let tabsSaved = 0;
+    let tabsSaved = 0; // tab taps saved (see tabs)
+    // crawl.maxSameItems: when the first n entries of a list (transactions, messages, accounts)
+    // each open the same kind of screen, the others would only open it again: they are left out.
+    // An entry the baseline tapped is still tapped, so a comparison keeps its screens.
+    const SAME = c.maxSameItems === undefined ? 2 : Number(c.maxSameItems) || 0;
+    const itemsOpened = new Map(); // "screen|list" → screens its entries opened
+    const sameSkipped = new Map(); // "screen|list" → entries left out
+    const sameKind = (list) => list.length >= SAME && list.every((t) => !t.crash && t !== list[0] ? similarity(t.sig, list[0].sig) >= 0.6 : !t.crash);
     // The screen limit: following a baseline, its screens are always visited; the limit
     // applies to everything new.
     const full = () => atlas.screens.length >= c.maxScreens;
@@ -1428,6 +1483,13 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
             const to = byId.get(tabs.get(tabKey(act)));
             if (to && to !== s) addEdge(s, to, act);
             tabsSaved++;
+            prog.done++;
+            progress();
+            continue;
+          }
+          const listKey = act.list && `${s.id}|${act.list}`;
+          if (SAME && listKey && !expected(s, act) && sameKind(itemsOpened.get(listKey) || [])) {
+            sameSkipped.set(listKey, (sameSkipped.get(listKey) || 0) + 1);
             prog.done++;
             progress();
             continue;
@@ -1572,11 +1634,17 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
             queue.push(t);
           }
           if (act.tab) tabs.set(tabKey(act), t.id);
+          if (listKey && t !== s) itemsOpened.set(listKey, [...(itemsOpened.get(listKey) || []), t]);
           addEdge(s, t, act);
         } finally {
           if (tapped && c.keepSettings !== false) await keepSettings(s, act, tapped).catch((e) => warn(`setting back after "${clip(act.label, 40)}" on ${s.id} failed · ${e.message}`));
         }
       }
+    }
+    for (const [k, n] of sameSkipped) {
+      const [id] = k.split('|');
+      const kind = itemsOpened.get(k)[0];
+      log('INFO', `list on ${id}: ${SAME} entries opened the same kind of screen ("${clip(kind.name, 40)}") · ${n} more left out (crawl.maxSameItems, 0 = all)`);
     }
     if (skippedNew) log('INFO', `${skippedNew} new screen${skippedNew === 1 ? '' : 's'} not kept · screen limit reached, the baseline's screens came first`);
     if (follow) {
@@ -1587,9 +1655,18 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
     atlas.meta.status = 'done';
     progress(true);
   } catch (e) {
-    atlas.meta.status = 'failed';
-    atlas.meta.error = e.message;
-    log('ERROR', e.message);
+    if (e.notInFront && atlas.screens.some((x) => !x.crash && x.depth > 0)) {
+      // the app does not start again in the middle of a run (a system prompt over it, the
+      // iPhone locked): the run ends here with what it has, instead of losing it
+      warn(`${e.message.split(' · ')[0]} · the run ends here with the ${atlas.screens.length} screens it has; what it did not reach is not counted as broken`);
+      atlas.meta.stopped = 'launch';
+      atlas.meta.status = 'done';
+      progress(true);
+    } else {
+      atlas.meta.status = 'failed';
+      atlas.meta.error = e.message;
+      log('ERROR', e.message);
+    }
   } finally {
     await driver.release?.().catch((e) => log('WARN', `the copy of the golden simulator was not deleted · ${e.message}`));
     atlas.meta.finished = new Date().toISOString();

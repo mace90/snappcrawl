@@ -36,6 +36,7 @@ export const DEFAULTS = {
     reinstall: '', // with intro fresh: a .app to uninstall and install before each run
     prefer: [], // labels tapped before everything else, e.g. ["Konto", "Einstellungen"]
     maxPerList: 0, // only the first n cells of each list (0 = all)
+    maxSameItems: 2, // when the first n entries of a list open the same kind of screen, the rest is left out (0 = all)
     scroll: false, // scroll long screens page by page: their actions, texts and one tall picture
     maxScrollPages: 5, // with scroll: at most this many pages below the first
     mode: 'test', // test: nothing that creates, sends or deletes is tapped · explore: everything (a full mind map)
@@ -47,6 +48,8 @@ export const DEFAULTS = {
       'buy', 'kaufen', 'purchase', 'pay now', 'jetzt zahlen', 'kauf abschließen',
       // never, also not with --explore: what leaves a (test) account unusable for the next run
       'sperren', 'lock card', 'freeze card', 'kündigen', 'terminate', 'konto schließen', 'konto auflösen', 'close account', 'widerrufen', 'revoke',
+      // the debug menu of a pre-release build: it switches servers, feature flags, test data
+      'dev tools', 'developer tools', 'debug menu', 'debug settings', 'entwickleroptionen',
     ],
   },
   diff: {

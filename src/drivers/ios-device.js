@@ -322,12 +322,13 @@ export function flattenSource(root) {
         ...(ctx.web ? { web: true } : {}),
         ...(ctx.tab ? { tab: true } : {}),
         ...(ctx.cell ? { cell: true } : {}),
+        ...(ctx.keyboard ? { keyboard: true } : {}),
         ...(bool(n.isSelected, false) || /\bselected\b/i.test(n.traits || '') || (ctx.tab && String(n.value) === '1') ? { selected: true } : {}),
         ...(/\bheader\b/i.test(n.traits || '') ? { header: true } : {}),
       });
     }
     const t = String(n.type || '');
-    const inner = { web: ctx.web || /WebView$/.test(t), tab: ctx.tab || /TabBar$/.test(t), cell: ctx.cell || /Cell$/.test(t) };
+    const inner = { web: ctx.web || /WebView$/.test(t), tab: ctx.tab || /TabBar$/.test(t), cell: ctx.cell || /Cell$/.test(t), keyboard: ctx.keyboard || /Keyboard$/.test(t) };
     for (const c of n.children || []) walk(c, inner);
   };
   walk(root);
