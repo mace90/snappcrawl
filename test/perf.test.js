@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import pngjs from 'pngjs';
 import { DEFAULTS } from '../src/config.js';
 import { crawl } from '../src/crawler.js';
 import { Store } from '../src/store.js';
 import { FakeApp } from './fake-app.js';
 import { TabApp } from './fake-tabs.js';
+
+const { PNG } = pngjs;
 
 // Count what a crawl costs on the device: launches, reads of the screen, app state queries.
 const measure = async (app, bundleId) => {
@@ -144,7 +147,10 @@ test('perf: on an iPhone the crawl waits for a still picture and reads the scree
 test('perf: settleBy auto takes pictures once a read costs more than two of them', async () => {
   const app = new FakeApp();
   const read = app.elements.bind(app);
-  app.elements = async (...a) => (await new Promise((r) => setTimeout(r, 150)), read(...a)); // a slow read, like WebDriverAgent
+  app.elements = async (...a) => (await new Promise((r) => setTimeout(r, 120)), read(...a)); // a slow read, like WebDriverAgent
+  // and a quick picture: a tiny one, so the measurement does not depend on how busy the machine is
+  const tiny = PNG.sync.write(new PNG({ width: 4, height: 4 }));
+  app.screenshot = async (file) => fs.writeFileSync(file, tiny);
   const cfg = structuredClone(DEFAULTS);
   cfg.app.bundleId = 'com.pulse.app';
   Object.assign(cfg.auth, { username: app.user, password: app.pass, mfa: 'totp', totpSecret: app.secret });
