@@ -675,7 +675,11 @@ New screens are not explored right away, only queued. Before every tap the crawl
 - `--prefer "Konto,Einstellungen"` (`crawl.prefer`): elements whose label or id contains one of these words are tapped before everything else, in the order given, and their screens are explored first on their level. Case does not matter. The blocklist still wins.
 - `--max-per-list 3` (`crawl.maxPerList`, default `0` = all): only the first *n* cells of each list are tapped. Ten articles in a feed usually lead to one kind of detail screen, so three are enough to see it. Skipped cells are logged (`action.skip 7 more list items (max 3 per list)`) and stored in the run (`limited` per screen). A list is a table or collection view, or, without one, cells in the same column with the same width. Only cells count: some lists, like the iOS Settings rows, are reported as buttons in the simulator and are not cut.
 
-Both options are also in the web UI under **Setup → Limits and interruptions**, and can be stored for every crawl: `snappcrawl config set crawl.prefer "Konto, Einstellungen"`, `snappcrawl config set crawl.maxPerList 3`.
+- `--same-items 2` (`crawl.maxSameItems`, default `2`, `0` = all): when the first *n* entries of a list (transactions, messages, accounts) each open the same kind of screen, the rest of that list is left out. It is logged as `list on s011: 2 entries opened the same kind of screen ("Umsatz") · 9 more left out`. Unlike `--max-per-list`, entries that lead somewhere else are all opened. An entry the baseline tapped is tapped again, so a comparison keeps its screens.
+
+**The way back.** To get from one screen to the next, the crawl goes back instead of restarting the app. It taps the back button, which an iPhone labels with the title of the screen before and names `BackButton`. It also taps the tab of the tab bar that leads to the screen it wants. Only when neither leads there does it restart the app and follow the path again, with the login or PIN once more.
+
+`--prefer` and `--max-per-list` are also in the web UI under **Setup → Limits and interruptions**, and can be stored for every crawl: `snappcrawl config set crawl.prefer "Konto, Einstellungen"`, `snappcrawl config set crawl.maxPerList 3`.
 
 ## Configuration
 
@@ -719,6 +723,7 @@ Both options are also in the web UI under **Setup → Limits and interruptions**
 | `crawl.reinstall` | | with `fresh`: a `.app` to uninstall and install before each run (`--reinstall`) |
 | `crawl.prefer` | `[]` | labels tapped before everything else, in this order (`--prefer`, see [Crawl order](#crawl-order)) |
 | `crawl.maxPerList` | `0` | only the first n cells of each list, `0` = all (`--max-per-list`) |
+| `crawl.maxSameItems` | `2` | entries of a list that open the same kind of screen: only the first n, `0` = all (`--same-items`) |
 | `crawl.scroll` | `false` | scroll long screens page by page (`--scroll`, see [Long screens](#long-screens-scrolling)) |
 | `crawl.maxScrollPages` | `5` | with scroll: at most this many pages below the first (`--scroll-pages`) |
 | `crawl.mode` | `"test"` | `test`: nothing that creates, sends or deletes is tapped · `explore`: everything (`--explore`, see [Test or explore](#test-or-explore)) |
@@ -764,7 +769,7 @@ Then `snappcrawl diff --ai`, or **Notes** in the web UI. Global settings live in
 | `snappcrawl check` | crawl and compare with the baseline in one go, for agents and CI · `--build --base-ref <ref> --project --scheme --set --json --junit`, exit codes 0–4 (see [With coding agents](#with-coding-agents)) |
 | `snappcrawl mcp` | MCP server on stdio for coding agents |
 | `snappcrawl init --agents` | AGENTS.md, CLAUDE.md, Copilot instructions and MCP configs for this repository |
-| `snappcrawl crawl` | explore the app · `--bundle --then --parallel --against --explore --scroll --scroll-pages --udid --device --label --max-depth --max-screens --minutes --mfa --prepare --alerts --dismiss --block --prefer --max-per-list --intro --reinstall --no-follow --diff` |
+| `snappcrawl crawl` | explore the app · `--bundle --then --parallel --against --explore --scroll --scroll-pages --udid --device --label --max-depth --max-screens --minutes --mfa --prepare --alerts --dismiss --block --prefer --max-per-list --same-items --intro --reinstall --no-follow --diff` |
 | `snappcrawl runs` · `runs rm <run>` | list runs, delete one with its comparisons |
 | `snappcrawl baseline [run]` | show baselines, or make a run the baseline of its app |
 | `snappcrawl diff [base] [head]` | compare runs (default: baseline vs the newest run after it, or the pair of `crawl --then`) · `--ai` |

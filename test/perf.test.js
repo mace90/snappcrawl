@@ -33,7 +33,7 @@ test('perf: a screen on the way is reached without restarting the app', async ()
   const { atlas, logs, n } = await measure(new TabApp(), 'com.tabs.app');
   assert.equal(atlas.meta.status, 'done');
   assert.ok(logs.some((m) => /replay s\d+ ok · from s\d+ without a restart/.test(m)));
-  assert.ok(n.launches <= 6, `${n.launches} launches (11 before)`);
+  assert.ok(n.launches <= 2, `${n.launches} launches (11 before, 6 before the way back through the tab bar)`);
   assert.ok(n.reads <= 165, `${n.reads} reads (205 before; 188 with the read after each picture and the late picker look; 161 since a known screen after a tap is not read twice)`);
 });
 

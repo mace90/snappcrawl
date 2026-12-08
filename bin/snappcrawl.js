@@ -115,6 +115,7 @@ ${t.bold('Crawl options')}
   --block <a,b,c>             extra words that are never tapped
   --prefer <a,b,c>            labels to tap before everything else, in this order
   --max-per-list <n>          only the first n cells of each list (default: all)
+  --same-items <n>            entries of a list that open the same kind of screen: only the first n (default 2, 0 = all)
   --scroll                    scroll long screens page by page: tap what is below, compare the whole page
   --scroll-pages <n>          with --scroll: at most n pages below the first (default 5)
   --diff                      compare against the baseline when done
@@ -163,6 +164,7 @@ const { values: opt, positionals: pos } = parseArgs({
     'no-follow': { type: 'boolean' },
     reinstall: { type: 'string' },
     'max-per-list': { type: 'string' },
+    'same-items': { type: 'string' },
     scroll: { type: 'boolean' },
     'scroll-pages': { type: 'string' },
     then: { type: 'string' },
@@ -495,6 +497,7 @@ const commands = {
     }
     if (opt.prefer) cfg.crawl.prefer = list(opt.prefer);
     if (opt['max-per-list']) cfg.crawl.maxPerList = Number(opt['max-per-list']);
+    if (opt['same-items'] !== undefined) cfg.crawl.maxSameItems = Number(opt['same-items']);
     if (opt.scroll || opt['scroll-pages']) cfg.crawl.scroll = true;
     if (opt['scroll-pages']) cfg.crawl.maxScrollPages = Number(opt['scroll-pages']);
     if (opt.against) cfg.crawl.against = opt.against;

@@ -209,7 +209,7 @@ export function buildReport({ store, baseId, headId, cfg, allBoxes = false }) {
     } else if (!b && h.oneTime) {
       Object.assign(entry, { status: 'skipped', reason: 'one-time (skipped)' });
     } else if (!b && unreachedByBase(h)) {
-      Object.assign(entry, { status: 'skipped', reason: `not reached by the baseline (${base.meta.status === 'failed' ? 'it ended early' : `its ${base.meta.stopped === 'time' ? 'time' : 'screen'} limit`})`, notReached: true });
+      Object.assign(entry, { status: 'skipped', reason: `not reached by the baseline (${base.meta.status === 'failed' || base.meta.stopped === 'launch' ? 'it ended early' : `its ${base.meta.stopped === 'time' ? 'time' : 'screen'} limit`})`, notReached: true });
       notReachedIds.add(h.id);
     } else if (!b) {
       Object.assign(entry, { status: 'new' });
@@ -270,7 +270,7 @@ export function buildReport({ store, baseId, headId, cfg, allBoxes = false }) {
     baseIdMap.set(b.id, id);
     // the head run stopped at its screen or time limit: a screen it did not get to is not broken
     const gone = b.oneTime ? { status: 'skipped', reason: 'one-time (skipped)', oneTime: true }
-      : head.meta.stopped ? { status: 'skipped', reason: `not reached (${head.meta.stopped === 'time' ? 'time' : 'screen'} limit)`, notReached: true }
+      : head.meta.stopped ? { status: 'skipped', reason: `not reached (${head.meta.stopped === 'time' ? 'time limit' : head.meta.stopped === 'launch' ? 'the app did not start again' : 'screen limit'})`, notReached: true }
       : head.meta.status === 'failed' ? { status: 'skipped', reason: 'not reached (the run ended early)', notReached: true }
       : { status: 'bad', reason: 'unreachable' };
     const entry = { id, name: b.name, depth: b.depth, path: b.path.map((r) => r.label || r.type), elements: b.elements, ...gone, baseImg: img(baseId, b), headImg: null, diffImg: null, ratio: null, boxes: [], size: null };
