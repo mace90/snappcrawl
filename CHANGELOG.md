@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Waiting for a still picture on an iPhone
+- On an iPhone a read of the screen takes about 2 s, a screenshot a fraction of that. snappcrawl measures both during the run. Once two screenshots cost less than one read, it waits after a tap until the picture stands still and then reads once. That picture becomes the screen's picture, so no second read and no extra screenshots are needed for it. `crawl.settleBy`: `auto` (default), `picture`, `tree`. The simulator keeps reads, which measured faster there.
+
 ### Fewer restarts (from a real run of a banking app on an iPhone: 50 restarts with the PIN in 47 minutes)
 - The way back: an iPhone's back button is labelled with the title of the screen before ("Overview") and named `BackButton`. It is found by that name now and no longer tapped as a button of its own.
 - A screen of another tab is reached by tapping its tab instead of restarting the app. The start screen's tab counts too, although it is never tapped.
