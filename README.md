@@ -305,6 +305,8 @@ Screenshots from real devices are in device pixels (2x or 3x); the status bar he
 
 **Faster on the iPhone: turn on Reduce Motion** (Settings → Accessibility → Motion → Reduce Motion). A push or a sheet then becomes a short cross-fade, and the crawl waits less after each tap. snappcrawl cannot switch it on an iPhone, so the log reminds you. WebDriverAgent is told not to wait for an idle app before each read; the crawl reads until two reads agree anyway.
 
+**Waiting for a still picture.** On an iPhone a read of the screen takes about 2 s, because WebDriverAgent walks the whole tree. A screenshot takes a fraction of that. During a run on an iPhone snappcrawl measures both. Once two screenshots and their comparison cost less than one read, it waits after a tap until the picture stands still and then reads the screen once. The log says when it switches (`a read of the screen takes 2.1 s, a picture 0.4 s · waiting for a still picture from now on`). `crawl.settleBy` sets it: `auto` (default), `picture` or `tree`. In the simulator, reads stay faster.
+
 ### Troubleshooting the iPhone
 
 - **`No iPhone connected`**: unlock the phone, tap Trust, try another cable or port. `xcrun devicectl list devices` should list it.
@@ -723,6 +725,7 @@ New screens are not explored right away, only queued. Before every tap the crawl
 | `crawl.reinstall` | | with `fresh`: a `.app` to uninstall and install before each run (`--reinstall`) |
 | `crawl.prefer` | `[]` | labels tapped before everything else, in this order (`--prefer`, see [Crawl order](#crawl-order)) |
 | `crawl.maxPerList` | `0` | only the first n cells of each list, `0` = all (`--max-per-list`) |
+| `crawl.settleBy` | `auto` | how the crawl knows a screen stands still: `tree` (two reads agree), `picture` (two screenshots agree, then one read), `auto` (picture on an iPhone once it is measured to be faster) |
 | `crawl.maxSameItems` | `2` | entries of a list that open the same kind of screen: only the first n, `0` = all (`--same-items`) |
 | `crawl.scroll` | `false` | scroll long screens page by page (`--scroll`, see [Long screens](#long-screens-scrolling)) |
 | `crawl.maxScrollPages` | `5` | with scroll: at most this many pages below the first (`--scroll-pages`) |

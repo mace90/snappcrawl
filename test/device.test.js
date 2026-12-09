@@ -267,3 +267,22 @@ test('wda helpers: latest tag, bundle id, failure hints', () => {
   assert.match(diagnose('The application could not be launched because the Developer App Certificate is not trusted. invalid code signature')[0], /VPN & Device Management/);
   assert.deepEqual(diagnose('Unlock iPhone to Continue … later: profile has not been explicitly trusted').map((h) => h.split(' ')[0]), ['Trust', 'Unlock']);
 });
+
+test('ios-device: waiting for a still picture through WebDriverAgent finds the same screens', async () => {
+  const names = [];
+  for (const settleBy of ['tree', 'picture']) {
+    const app = new FakeApp();
+    const wda = await startFakeWda({ app });
+    try {
+      const cfg = config({ username: app.user, password: app.pass, mfa: 'totp', totpSecret: app.secret });
+      Object.assign(cfg.crawl, { settleMs: 20, settleBy });
+      const atlas = await crawl({ driver: device(wda), cfg, store: new Store(tmp('snappcrawl-')).ensure(), io: { log: () => {}, ask: async () => '' } });
+      assert.equal(atlas.meta.status, 'done', atlas.meta.error);
+      names.push(atlas.screens.map((s) => s.name));
+      if (settleBy === 'picture') assert.ok(atlas.meta.timing.screenshot.n > atlas.screens.length, 'pictures were taken to wait');
+    } finally {
+      await wda.close();
+    }
+  }
+  assert.deepEqual(names[1], names[0]);
+});

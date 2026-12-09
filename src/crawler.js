@@ -393,7 +393,9 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
           continue;
         }
       }
+      const t0 = Date.now();
       const els = await driver.elements();
+      took('read', t0);
       const a = !driver.alert && i < 3 ? alertFromElements(els) : null;
       if (a) {
         await answerAlert(a);
@@ -416,8 +418,60 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   const layout = (els) => els.map((e) => `${e.type}@${Math.round(e.x / 2)},${Math.round(e.y / 2)},${Math.round(e.w / 2)},${Math.round(e.h / 2)}`).sort().join('|');
   // between two reads: short, a read itself takes a few hundred ms (more on an iPhone)
   const POLL = Math.min(150, c.settleMs / 3);
+  // How the crawl knows a screen stands still: two reads of the screen that agree (tree), or two
+  // pictures that agree and then one read (picture). On an iPhone a read takes about 2 s
+  // (WebDriverAgent walks the whole tree), a picture a fraction of that. crawl.settleBy "auto":
+  // on an iPhone both are measured during the run, and pictures are taken once two of them (and
+  // their comparison) cost less than one read. In the simulator reads: measured there, pictures
+  // were not faster (Settings, 20 screens: 158 s against about 140 s).
+  const cost = { read: [0, 0], shot: [0, 0] }; // [ms, count]
+  const took = (k, t0) => {
+    cost[k][0] += Date.now() - t0;
+    cost[k][1]++;
+  };
+  const avg = (k) => cost[k][0] / cost[k][1];
+  const byPicture = () => {
+    const mode = c.settleBy || 'auto';
+    if (mode !== 'auto') return mode === 'picture';
+    return (driver.platform === 'ios-device' || c.settleAuto === 'any') && cost.read[1] >= 3 && cost.shot[1] >= 3 && 2 * avg('shot') < avg('read');
+  };
+  let pictureLogged = false;
+  let stillShot = null; // { file, moves }: the last picture that stood still
+  async function stillPicture() {
+    const a = path.join(dir, '.still-a.png');
+    const b = path.join(dir, '.still-b.png');
+    await driver.screenshot(a);
+    // an animation that never stops (a spinner, a live chart): the last picture after about 4 s
+    for (let i = 0, t0 = Date.now(); i < 12 && Date.now() - t0 < 4000; i++) {
+      await sleep(POLL);
+      const t1 = Date.now();
+      await driver.screenshot(b);
+      const still = comparePng(a, b, null, { threshold: cfg.diff.threshold, minChangedRatio: Infinity }).ratio < cfg.diff.minChangedRatio;
+      took('shot', t1);
+      fs.renameSync(b, a);
+      if (still) {
+        stillShot = { file: a, moves };
+        return true;
+      }
+    }
+    stillShot = null;
+    return false;
+  }
   async function observeSettled(first = null) {
-    let o = first || (await observe());
+    if (c.settleMs > 0 && byPicture()) {
+      if (!pictureLogged && (c.settleBy || 'auto') === 'auto') {
+        pictureLogged = true;
+        log('INFO', `a read of the screen takes ${(avg('read') / 1000).toFixed(1)} s, a picture ${(avg('shot') / 1000).toFixed(1)} s · waiting for a still picture from now on, then one read`);
+      }
+      await stillPicture();
+      const o = await observe();
+      // nearly empty: the screen is still loading its content, which a picture may not show
+      if (o.els.length > 2 || (rootApp && appLabel(o.els) && appLabel(o.els) !== rootApp)) return o;
+      return readsAgree(o);
+    }
+    return readsAgree(first || (await observe()));
+  }
+  async function readsAgree(o) {
     for (let i = 0; i < 5; i++) {
       await sleep(POLL);
       const n = await observe();
@@ -435,6 +489,16 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   async function afterTap(before) {
     const t0 = Date.now();
     await sleep(POLL);
+    if (c.settleMs > 0 && byPicture()) {
+      let n = await observeSettled();
+      if (before && layout(n.els) === layout(before.els)) {
+        alertDue = true; // nothing moved: a system prompt may be in the way
+        const left = c.settleMs - (Date.now() - t0);
+        if (left > 0) await sleep(left);
+        n = await observeSettled();
+      }
+      return n;
+    }
     const first = await observe();
     // exactly a screen already kept, and not the one before the tap (going back, a tab): it is
     // there and complete, a second read would only say so again. Mid-transition both screens
@@ -894,13 +958,20 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
   // last points of a sheet sliding in and system colors fading. A screen that never stands
   // still (an animation) keeps its last picture, after about 3 s.
   async function steadyShot(shot, size) {
+    // the picture that stood still a moment ago, nothing tapped since, no scroll bar showing
+    if (stillShot && stillShot.moves === moves && fs.existsSync(stillShot.file) && !fileHasScrollBar(stillShot.file, size?.w)) {
+      fs.copyFileSync(stillShot.file, shot);
+      return true;
+    }
     await driver.screenshot(shot);
     for (let i = 0; i < 6 && c.settleMs > 0; i++) {
       const bar = fileHasScrollBar(shot, size?.w);
       await sleep(bar ? 500 : 200);
       const again = `${shot}.next.png`;
+      const t1 = Date.now();
       await driver.screenshot(again);
       const still = !bar && comparePng(shot, again, null, { threshold: cfg.diff.threshold, minChangedRatio: Infinity }).ratio < cfg.diff.minChangedRatio;
+      took('shot', t1);
       fs.renameSync(again, shot);
       if (still) break;
     }
@@ -1053,11 +1124,11 @@ export async function crawl({ driver, cfg, store, io, label = '' }) {
         if (n.els.length && appLabel(n.els) === appLabel(o.els)) o = n;
       }
     }
-    await steadyShot(shot, size);
+    const reused = await steadyShot(shot, size);
     // read once more now that the picture is steady: a read just after a tap can still hold parts
     // of the screen before (its texts, its search bar), which would end up in this screen's texts
-    // and in where its tall picture ends
-    const now = await observe();
+    // and in where its tall picture ends. Not needed when the read came after a still picture.
+    const now = reused ? o : await observe();
     if (now.fp !== o.fp && now.els.length && appLabel(now.els) === appLabel(o.els)) o = { ...o, els: now.els, fp: now.fp, sig: now.sig };
     // crawl.scroll: the pages below, their actions and texts, one tall picture
     const pages = SCROLL && !isConsent(o.els) && mayScroll(o.els, size) ? await scrollPages(o, size, shot) : [];

@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import pngjs from 'pngjs';
 import { DEFAULTS } from '../src/config.js';
 import { crawl } from '../src/crawler.js';
 import { Store } from '../src/store.js';
 import { FakeApp } from './fake-app.js';
 import { TabApp } from './fake-tabs.js';
+
+const { PNG } = pngjs;
 
 // Count what a crawl costs on the device: launches, reads of the screen, app state queries.
 const measure = async (app, bundleId) => {
@@ -116,4 +119,45 @@ test('launch: the app already in front before the start is the app, not somethin
   assert.equal(atlas.meta.status, 'done');
   assert.ok(!logs.some((m) => /waiting for/.test(m)), logs.slice(0, 5).join('\n'));
   assert.ok(Date.now() - t0 < 10_000);
+});
+
+test('perf: on an iPhone the crawl waits for a still picture and reads the screen once', async () => {
+  const runWith = async (settleBy) => {
+    const app = new FakeApp();
+    const n = { reads: 0, shots: 0 };
+    const read = app.elements.bind(app);
+    app.elements = async (...a) => (n.reads++, read(...a));
+    const shot = app.screenshot.bind(app);
+    app.screenshot = async (...a) => (n.shots++, shot(...a));
+    const cfg = structuredClone(DEFAULTS);
+    cfg.app.bundleId = 'com.pulse.app';
+    Object.assign(cfg.auth, { username: app.user, password: app.pass, mfa: 'totp', totpSecret: app.secret });
+    Object.assign(cfg.crawl, { settleMs: 30, launchMs: 0, settleBy });
+    const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'snappcrawl-'))).ensure();
+    const atlas = await crawl({ driver: app, cfg, store, io: { log() {}, ask: async () => '' } });
+    return { atlas, n };
+  };
+  const tree = await runWith('tree');
+  const picture = await runWith('picture');
+  assert.equal(picture.atlas.meta.status, 'done');
+  assert.deepEqual(picture.atlas.screens.map((s) => s.name), tree.atlas.screens.map((s) => s.name), 'the same screens');
+  assert.ok(picture.n.reads < tree.n.reads * 0.7, `${picture.n.reads} reads with pictures, ${tree.n.reads} with reads alone`);
+});
+
+test('perf: settleBy auto takes pictures once a read costs more than two of them', async () => {
+  const app = new FakeApp();
+  const read = app.elements.bind(app);
+  app.elements = async (...a) => (await new Promise((r) => setTimeout(r, 120)), read(...a)); // a slow read, like WebDriverAgent
+  // and a quick picture: a tiny one, so the measurement does not depend on how busy the machine is
+  const tiny = PNG.sync.write(new PNG({ width: 4, height: 4 }));
+  app.screenshot = async (file) => fs.writeFileSync(file, tiny);
+  const cfg = structuredClone(DEFAULTS);
+  cfg.app.bundleId = 'com.pulse.app';
+  Object.assign(cfg.auth, { username: app.user, password: app.pass, mfa: 'totp', totpSecret: app.secret });
+  Object.assign(cfg.crawl, { settleMs: 30, launchMs: 0, settleAuto: 'any' }); // the fake app is no iPhone
+  const logs = [];
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'snappcrawl-'))).ensure();
+  const atlas = await crawl({ driver: app, cfg, store, io: { log: (l, m) => logs.push(m), ask: async () => '' } });
+  assert.equal(atlas.meta.status, 'done');
+  assert.ok(logs.some((m) => /^a read of the screen takes .* waiting for a still picture from now on, then one read$/.test(m)));
 });
